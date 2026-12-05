@@ -1,0 +1,300 @@
+package com.real.pocketprint.ui.print
+
+import android.app.Application
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.real.pocketprint.printer.WifiPrinterDetails
+import de.gmuth.ipp.client.IppJob
+import de.gmuth.ipp.client.IppPrinter
+import de.gmuth.ipp.core.IppOperation
+import de.gmuth.ipp.core.IppRequest
+import de.gmuth.ipp.core.IppTag
+import java.io.File
+import java.net.URI
+import java.util.Locale
+
+data class PrintJobUiState(
+    val fileName: String = "",
+    val copies: Int = 1,
+    val paperSize: String = "A4",
+    val colorMode: Boolean = true,
+    val progress: Float? = null,
+    val status: String = "Ready to print",
+    val isRunning: Boolean = false,
+    val isComplete: Boolean = false,
+    val errorMessage: String? = null,
+    val jobId: Int? = null,
+    val printerName: String? = null,
+)
+
+class PrintJobViewModel(application: Application) : AndroidViewModel(application) {
+    private val _uiState = MutableStateFlow(PrintJobUiState())
+    val uiState = _uiState.asStateFlow()
+    private var printJob: Job? = null
+    @Volatile private var cancellationRequested = false
+
+    fun startPrint(
+        source: PrintSource,
+        printerDetails: WifiPrinterDetails?,
+        copies: Int,
+        paperSize: String,
+        colorMode: Boolean,
+    ) {
+        printJob?.cancel()
+        cancellationRequested = false
+        val printerName = printerDetails?.serviceName
+        _uiState.value = PrintJobUiState(
+            fileName = source.name,
+            copies = copies,
+            paperSize = paperSize,
+            colorMode = colorMode,
+            status = "Connecting to Wi-Fi printer…",
+            isRunning = true,
+            printerName = printerName,
+        )
+        printJob = viewModelScope.launch {
+            var tempDocument: File? = null
+            try {
+                val details = requireNotNull(printerDetails) { "Select a discovered Wi-Fi IPP printer on Home first." }
+                val uri = details.ippUri()
+                _uiState.value = _uiState.value.copy(status = "Checking printer formats…")
+                val printer = withContext(Dispatchers.IO) { IppPrinter(uri) }
+                val inputFile = withContext(Dispatchers.IO) { prepareInputFile(source) }
+                tempDocument = inputFile.first
+                val mimeType = inputFile.second
+                require(mimeType in printer.documentFormatSupported) {
+                    "${details.serviceName} does not advertise $mimeType. Supported: ${printer.documentFormatSupported.joinToString().ifBlank { "none reported" }}"
+                }
+
+                val requestedMode = if (colorMode) "color" else "monochrome"
+                val modes: List<String> = if (printer.attributes.containsKey("print-color-mode-supported")) {
+                    printer.attributes.getValues("print-color-mode-supported")
+                } else emptyList()
+                val mediaCodes = printer.mediaSupported
+                val requestedMedia = if (paperSize.equals("A4", true)) {
+                    mediaCodes.firstOrNull { it.contains("a4", true) }
+                } else {
+                    mediaCodes.firstOrNull { it.contains("4x6", true) || it.contains("index-4x6", true) }
+                }
+                _uiState.value = _uiState.value.copy(status = "Submitting print job…")
+                val ippJob = withContext(Dispatchers.IO) {
+                    val documentStream = inputFile.first.inputStream()
+                    val request = IppRequest(IppOperation.PrintJob, uri).apply {
+                        operationGroup.attribute("document-format", IppTag.MimeMediaType, mimeType)
+                        createAttributesGroup(IppTag.Job).apply {
+                            attribute("job-name", IppTag.NameWithoutLanguage, source.name)
+                            attribute("copies", IppTag.Integer, copies.coerceIn(1, 99))
+                            if (requestedMode in modes) {
+                                attribute("print-color-mode", IppTag.Keyword, requestedMode)
+                            }
+                            requestedMedia?.let { attribute("media", IppTag.Keyword, it) }
+                        }
+                        documentInputStream = documentStream
+                    }
+                    val response = try {
+                        printer.ippClient.exchange(request)
+                    } finally {
+                        documentStream.close()
+                    }
+                    IppJob(printer, response)
+                }
+                _uiState.value = _uiState.value.copy(
+                    jobId = ippJob.id,
+                    status = "Job ${ippJob.id} accepted · ${ippJob.state}",
+                )
+                if (cancellationRequested) {
+                    withContext(Dispatchers.IO) { ippJob.cancel() }
+                    _uiState.value = _uiState.value.copy(status = "Cancellation requested", isRunning = false)
+                    return@launch
+                }
+
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    if (cancellationRequested) {
+                        _uiState.value = _uiState.value.copy(status = "Cancelling print job…")
+                        withContext(Dispatchers.IO) { ippJob.cancel() }
+                        _uiState.value = _uiState.value.copy(status = "Cancellation requested", isRunning = false)
+                        break
+                    }
+                    delay(1800)
+                    withContext(Dispatchers.IO) { ippJob.updateAttributes() }
+                    val stateText = ippJob.state.toString()
+                    val completed = runCatching { ippJob.impressionsCompleted }.getOrNull()
+                    val isTerminal = ippJob.isTerminated()
+                    _uiState.value = _uiState.value.copy(
+                        status = buildString {
+                            append("Printer job: ").append(stateText)
+                            if (completed != null && completed > 0) append(" · $completed impressions completed")
+                        },
+                        progress = null,
+                        isRunning = !isTerminal,
+                        isComplete = ippJob.isCompleted(),
+                    )
+                    if (isTerminal) break
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (exception: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    status = "Print job failed",
+                    isRunning = false,
+                    isComplete = false,
+                    errorMessage = exception.message ?: exception.javaClass.simpleName,
+                )
+            } finally {
+                tempDocument?.delete()
+            }
+        }
+    }
+
+    fun cancelPrint() {
+        cancellationRequested = true
+        _uiState.value = _uiState.value.copy(status = "Stopping print submission…")
+    }
+
+    private fun prepareInputFile(source: PrintSource): Pair<File, String> {
+        val uri = requireNotNull(source.uri) { "This recent-file preview has no file content. Pick a file from Browse to print it." }
+        val resolver = getApplication<Application>().contentResolver
+        val mimeType = (resolver.getType(uri) ?: mimeFromName(source.name))
+            ?.lowercase(Locale.ROOT)
+            ?: error("Could not identify the selected file format.")
+        require(mimeType == "application/pdf" || mimeType == "image/jpeg" || mimeType == "image/png") {
+            "Only PDF, JPEG, and PNG are supported for this IPP print path (selected: $mimeType)."
+        }
+        val output = File.createTempFile("pocketprint-", ".${if (mimeType == "application/pdf") "pdf" else if (mimeType == "image/png") "png" else "jpg"}", getApplication<Application>().cacheDir)
+        resolver.openInputStream(uri)?.use { input -> output.outputStream().use(input::copyTo) }
+            ?: error("Could not open the selected file.")
+        return output to mimeType
+    }
+
+    private fun mimeFromName(name: String): String? = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+        "pdf" -> "application/pdf"
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        else -> null
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun PrintingProgressSheet(
+    printJobViewModel: PrintJobViewModel,
+    onDismiss: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val job by printJobViewModel.uiState.collectAsState()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = MaterialTheme.shapes.extraLarge,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Surface(
+                modifier = Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            ) {}
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Surface(
+                    modifier = Modifier.size(48.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Icon(
+                        if (job.isComplete) Icons.Rounded.CheckCircle else Icons.Rounded.Print,
+                        contentDescription = null,
+                        modifier = Modifier.padding(11.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        when {
+                            job.isComplete -> "Print Complete"
+                            job.jobId != null -> "Printing ${job.fileName}"
+                            else -> "Preparing ${job.fileName}"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                    )
+                    Text(
+                        "${job.paperSize} • ${if (job.colorMode) "Color" else "B&W"} • ${job.copies} ${if (job.copies == 1) "copy" else "copies"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                job.jobId?.let { Text("#$it", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(job.status, style = MaterialTheme.typography.bodyMedium)
+                    Text(job.printerName ?: "IPP", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (job.isRunning) {
+                    val progress = job.progress
+                    if (progress == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(10.dp))
+                    else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(10.dp))
+                }
+                job.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+
+            Text(
+                "Status is read from the printer's IPP job. Printers may not report a percentage.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (!job.isRunning) {
+                Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Text(if (job.isComplete) "Done" else "Close")
+                }
+            } else {
+                OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Text("Cancel")
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+        }
+    }
+}

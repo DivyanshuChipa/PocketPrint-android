@@ -1,0 +1,565 @@
+package com.real.pocketprint.printer
+
+import android.app.Application
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbManager
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
+
+data class UsbInterfaceDetails(
+    val interfaceNumber: Int,
+    val interfaceClass: Int,
+    val interfaceSubClass: Int,
+    val interfaceProtocol: Int,
+    val endpoints: List<UsbEndpointDetails> = emptyList(),
+    val claimCheck: String? = null,
+) {
+    val isPrinterInterface: Boolean get() = interfaceClass == UsbConstants.USB_CLASS_PRINTER
+    val isIppOverUsb: Boolean get() = isPrinterInterface && interfaceProtocol == 0x04
+}
+
+data class UsbEndpointDetails(
+    val address: Int,
+    val direction: Int,
+    val transferType: Int,
+    val maxPacketSize: Int,
+)
+
+data class UsbDeviceDetails(
+    val deviceId: Int,
+    val productName: String?,
+    val manufacturerName: String?,
+    val vendorId: String,
+    val productId: String,
+    val deviceClass: Int,
+    val deviceSubClass: Int,
+    val deviceProtocol: Int,
+    val interfaces: List<UsbInterfaceDetails>,
+    val hasUsbPermission: Boolean,
+    val permissionDenied: Boolean,
+) {
+    val hasPrinterClass: Boolean
+        get() = deviceClass == UsbConstants.USB_CLASS_PRINTER || interfaces.any { it.isPrinterInterface }
+}
+
+data class WifiPrinterDetails(
+    val serviceName: String,
+    val hostAddress: String?,
+    val port: Int,
+    val resourcePath: String? = null,
+) {
+    fun ippUri(): java.net.URI {
+        val host = hostAddress ?: error("Printer address is unavailable")
+        val path = resourcePath?.takeIf { it.isNotBlank() } ?: error("IPP queue path is unavailable")
+        return java.net.URI("ipp", null, host, port, "/${path.trimStart('/')}", null, null)
+    }
+}
+
+data class PrinterDiscoveryUiState(
+    val usbDevices: List<UsbDeviceDetails> = emptyList(),
+    val wifiPrinters: List<WifiPrinterDetails> = emptyList(),
+    val isScanningWifi: Boolean = false,
+    val wifiPermissionRequired: Boolean = false,
+    val wifiPermissionDenied: Boolean = false,
+    val errorMessage: String? = null,
+    val usbTransferDeviceId: Int? = null,
+    val usbTransferSentBytes: Long = 0,
+    val usbTransferTotalBytes: Long = 0,
+    val usbTransferInProgress: Boolean = false,
+    val usbTransferStatus: String? = null,
+)
+
+class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(application) {
+    private val appContext = application.applicationContext
+    private val usbManager = appContext.getSystemService(Context.USB_SERVICE) as UsbManager
+    private val nsdManager = appContext.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    private val _uiState = MutableStateFlow(PrinterDiscoveryUiState())
+    val uiState = _uiState.asStateFlow()
+
+    private val pendingUsbPermissions = mutableSetOf<Int>()
+    private val deniedUsbPermissions = mutableSetOf<Int>()
+    private val usbClaimChecks = mutableMapOf<Pair<Int, Int>, String>()
+    private val pendingUsbClaimChecks = mutableSetOf<Pair<Int, Int>>()
+    private val resolvingWifiServices = mutableSetOf<String>()
+    private val wifiPrintersByName = linkedMapOf<String, WifiPrinterDetails>()
+    private var receiverRegistered = false
+    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var usbTransferJob: Job? = null
+
+    private val usbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    intent.usbDevice()?.let { deniedUsbPermissions.remove(it.deviceId) }
+                    refreshUsbDevices(requestPermissions = true)
+                }
+
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    intent.usbDevice()?.let {
+                        if (_uiState.value.usbTransferDeviceId == it.deviceId) cancelUsbTestCapture()
+                        pendingUsbPermissions.remove(it.deviceId)
+                        deniedUsbPermissions.remove(it.deviceId)
+                        usbClaimChecks.keys.removeAll { key -> key.first == it.deviceId }
+                        pendingUsbClaimChecks.removeAll { key -> key.first == it.deviceId }
+                    }
+                    refreshUsbDevices(requestPermissions = true)
+                }
+
+                ACTION_USB_PERMISSION -> {
+                    val device = intent.usbDevice() ?: return
+                    pendingUsbPermissions.remove(device.deviceId)
+                    if (usbManager.hasPermission(device)) {
+                        deniedUsbPermissions.remove(device.deviceId)
+                        scheduleUsbClaimChecks(device)
+                    } else {
+                        deniedUsbPermissions.add(device.deviceId)
+                    }
+                    refreshUsbDevices(requestPermissions = false)
+                }
+            }
+        }
+    }
+
+    init {
+        registerUsbReceiver()
+        refreshUsbDevices(requestPermissions = true)
+    }
+
+    fun refreshUsbDevices(requestPermissions: Boolean = true) {
+        val devices = usbManager.deviceList.values.map { device ->
+            val interfaces = (0 until device.interfaceCount).map { index ->
+                val usbInterface = device.getInterface(index)
+                UsbInterfaceDetails(
+                    interfaceNumber = usbInterface.id,
+                    interfaceClass = usbInterface.interfaceClass,
+                    interfaceSubClass = usbInterface.interfaceSubclass,
+                    interfaceProtocol = usbInterface.interfaceProtocol,
+                    endpoints = (0 until usbInterface.endpointCount).map { endpointIndex ->
+                        val endpoint = usbInterface.getEndpoint(endpointIndex)
+                        UsbEndpointDetails(
+                            address = endpoint.address,
+                            direction = endpoint.direction,
+                            transferType = endpoint.type,
+                            maxPacketSize = endpoint.maxPacketSize,
+                        )
+                    },
+                    claimCheck = usbClaimChecks[device.deviceId to usbInterface.id],
+                )
+            }
+            val isPrinterCandidate =
+                device.deviceClass == UsbConstants.USB_CLASS_PRINTER ||
+                    interfaces.any { it.isPrinterInterface }
+            val hasPermission = usbManager.hasPermission(device)
+
+            if (requestPermissions && isPrinterCandidate && !hasPermission &&
+                device.deviceId !in pendingUsbPermissions && device.deviceId !in deniedUsbPermissions
+            ) {
+                requestUsbPermission(device)
+            }
+
+            UsbDeviceDetails(
+                deviceId = device.deviceId,
+                productName = runCatching { device.productName }.getOrNull(),
+                manufacturerName = runCatching { device.manufacturerName }.getOrNull(),
+                vendorId = device.vendorId.toHexId(),
+                productId = device.productId.toHexId(),
+                deviceClass = device.deviceClass,
+                deviceSubClass = device.deviceSubclass,
+                deviceProtocol = device.deviceProtocol,
+                interfaces = interfaces,
+                hasUsbPermission = hasPermission,
+                permissionDenied = device.deviceId in deniedUsbPermissions,
+            )
+        }.sortedWith(compareByDescending<UsbDeviceDetails> { it.hasPrinterClass }.thenBy { it.productName.orEmpty() })
+
+        _uiState.value = _uiState.value.copy(usbDevices = devices)
+        usbManager.deviceList.values
+            .filter { usbManager.hasPermission(it) }
+            .forEach(::scheduleUsbClaimChecks)
+    }
+
+    fun retryUsbPermission(deviceId: Int) {
+        val device = usbManager.deviceList.values.firstOrNull { it.deviceId == deviceId }
+        if (device == null) {
+            refreshUsbDevices(requestPermissions = false)
+            return
+        }
+        if (usbManager.hasPermission(device)) {
+            refreshUsbDevices(requestPermissions = false)
+            scheduleUsbClaimChecks(device)
+            return
+        }
+        pendingUsbPermissions.remove(deviceId)
+        deniedUsbPermissions.remove(deviceId)
+        requestUsbPermission(device)
+        refreshUsbDevices(requestPermissions = false)
+    }
+
+    fun sendUsbTestCapture(deviceId: Int) {
+        if (usbTransferJob?.isActive == true) return
+        val device = usbManager.deviceList.values.firstOrNull { it.deviceId == deviceId }
+        if (device == null) {
+            _uiState.value = _uiState.value.copy(usbTransferStatus = "USB printer is disconnected.")
+            refreshUsbDevices(requestPermissions = false)
+            return
+        }
+        if (device.vendorId != CAPTURE_VENDOR_ID || device.productId != CAPTURE_PRODUCT_ID) {
+            _uiState.value = _uiState.value.copy(usbTransferStatus = "This captured test page is only enabled for EPSON VID 0x04B8 / PID 0x1188.")
+            return
+        }
+        if (!usbManager.hasPermission(device)) {
+            _uiState.value = _uiState.value.copy(usbTransferStatus = "Grant USB permission before sending the captured page.")
+            retryUsbPermission(deviceId)
+            return
+        }
+
+        usbTransferJob = viewModelScope.launch(Dispatchers.IO) {
+            var connection: android.hardware.usb.UsbDeviceConnection? = null
+            var claimed: android.hardware.usb.UsbInterface? = null
+            try {
+                val printerInterface = (0 until device.interfaceCount)
+                    .map(device::getInterface)
+                    .firstOrNull { iface ->
+                        iface.interfaceClass == UsbConstants.USB_CLASS_PRINTER &&
+                            iface.interfaceProtocol == 0x02 &&
+                            (0 until iface.endpointCount).map(iface::getEndpoint).any { ep ->
+                                ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK && ep.direction == UsbConstants.USB_DIR_OUT
+                            }
+                    } ?: error("No bidirectional USB printer interface with a Bulk OUT endpoint was found.")
+                val outEndpoint = (0 until printerInterface.endpointCount)
+                    .map(printerInterface::getEndpoint)
+                    .first { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_OUT }
+                val totalBytes = TEST_CAPTURE_BYTES
+                withContext(Dispatchers.Main) {
+                    _uiState.value = _uiState.value.copy(
+                        usbTransferDeviceId = deviceId,
+                        usbTransferSentBytes = 0,
+                        usbTransferTotalBytes = totalBytes,
+                        usbTransferInProgress = true,
+                        usbTransferStatus = "Claiming interface ${printerInterface.id} · endpoint 0x${outEndpoint.address.toString(16).uppercase().padStart(2, '0')} OUT.",
+                    )
+                }
+                connection = usbManager.openDevice(device) ?: error("Could not open the USB printer.")
+                if (!connection.claimInterface(printerInterface, true)) error("Could not claim USB printer interface ${printerInterface.id}.")
+                claimed = printerInterface
+                appContext.assets.open(TEST_CAPTURE_ASSET).use { input ->
+                    val buffer = ByteArray(USB_WRITE_CHUNK_SIZE)
+                    var sent = 0L
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        var offset = 0
+                        while (offset < read) {
+                            coroutineContext.ensureActive()
+                            val written = connection!!.bulkTransfer(outEndpoint, buffer, offset, read - offset, USB_BULK_TIMEOUT_MS)
+                            if (written <= 0) error("USB write stopped after $sent of $totalBytes bytes (result $written).")
+                            offset += written
+                            sent += written
+                            withContext(Dispatchers.Main) {
+                                _uiState.value = _uiState.value.copy(usbTransferSentBytes = sent)
+                            }
+                        }
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    _uiState.value = _uiState.value.copy(
+                        usbTransferInProgress = false,
+                        usbTransferStatus = "USB accepted $totalBytes bytes. Check the printer for the captured test page.",
+                    )
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                withContext(NonCancellable + Dispatchers.Main) {
+                    _uiState.value = _uiState.value.copy(
+                        usbTransferInProgress = false,
+                        usbTransferStatus = "USB transfer cancelled after ${_uiState.value.usbTransferSentBytes} bytes.",
+                    )
+                }
+                throw cancelled
+            } catch (failure: Exception) {
+                withContext(Dispatchers.Main) {
+                    _uiState.value = _uiState.value.copy(
+                        usbTransferInProgress = false,
+                        usbTransferStatus = "USB test-page transfer failed: ${failure.message ?: "USB error"}",
+                    )
+                }
+            } finally {
+                runCatching { claimed?.let { connection?.releaseInterface(it) } }
+                runCatching { connection?.close() }
+                withContext(NonCancellable + Dispatchers.Main) { refreshUsbDevices(requestPermissions = false) }
+            }
+        }
+    }
+
+    fun cancelUsbTestCapture() {
+        usbTransferJob?.cancel()
+    }
+
+    private fun scheduleUsbClaimChecks(device: UsbDevice) {
+        val printerInterfaces = (0 until device.interfaceCount)
+            .map { device.getInterface(it) }
+            .filter { it.interfaceClass == UsbConstants.USB_CLASS_PRINTER }
+        printerInterfaces.forEach { usbInterface ->
+            val key = device.deviceId to usbInterface.id
+            if (!pendingUsbClaimChecks.add(key) || key in usbClaimChecks) return@forEach
+            viewModelScope.launch(Dispatchers.IO) {
+                val result = runCatching {
+                    val connection = usbManager.openDevice(device)
+                        ?: error("USB open failed")
+                    try {
+                        if (!connection.claimInterface(usbInterface, true)) {
+                            error("Interface claim failed")
+                        }
+                        val statusBytes = ByteArray(1)
+                        val statusRead = connection.controlTransfer(
+                            UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_CLASS or USB_RECIPIENT_INTERFACE,
+                            REQUEST_GET_PORT_STATUS,
+                            0,
+                            usbInterface.id,
+                            statusBytes,
+                            statusBytes.size,
+                            USB_CONTROL_TIMEOUT_MS,
+                        )
+                        val statusSummary = if (statusRead == 1) {
+                            val status = statusBytes[0].toInt() and 0xFF
+                            val paperState = if (status and 0x20 != 0) "paper empty" else "paper present"
+                            val selectState = if (status and 0x10 != 0) "selected" else "not selected"
+                            val errorState = if (status and 0x08 != 0) "no error" else "error reported"
+                            " · GET_PORT_STATUS 0x${status.toString(16).uppercase().padStart(2, '0')} ($selectState, $paperState, $errorState)"
+                        } else {
+                            " · status query unavailable ($statusRead)"
+                        }
+                        connection.releaseInterface(usbInterface)
+                        "Interface claimed/released$statusSummary · no print data sent"
+                    } finally {
+                        connection.close()
+                    }
+                }.fold(
+                    onSuccess = { it },
+                    onFailure = { "Read-only claim check failed · ${it.message ?: "USB error"}" },
+                )
+                withContext(Dispatchers.Main) {
+                    pendingUsbClaimChecks.remove(key)
+                    usbClaimChecks[key] = result
+                    refreshUsbDevices(requestPermissions = false)
+                }
+            }
+        }
+    }
+
+    fun startWifiDiscovery() {
+        if (discoveryListener != null) stopWifiDiscovery()
+        wifiPrintersByName.clear()
+        resolvingWifiServices.clear()
+        publishWifiPrinters()
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String) {
+                _uiState.value = _uiState.value.copy(isScanningWifi = true, errorMessage = null)
+            }
+
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                if (serviceInfo.serviceType.trimEnd('.') != IPP_SERVICE_TYPE) return
+                val key = serviceInfo.serviceName
+                if (!resolvingWifiServices.add(key)) return
+                nsdManager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                        resolvingWifiServices.remove(key)
+                    }
+
+                    override fun onServiceResolved(resolved: NsdServiceInfo) {
+                        resolvingWifiServices.remove(key)
+                        wifiPrintersByName[resolved.serviceName] = WifiPrinterDetails(
+                            serviceName = resolved.serviceName,
+                            hostAddress = resolved.host?.hostAddress,
+                            port = resolved.port,
+                            resourcePath = resolved.attributes
+                                ?.entries
+                                ?.firstOrNull { it.key.equals("rp", ignoreCase = true) }
+                                ?.value
+                                ?.toString(Charsets.UTF_8),
+                        )
+                        publishWifiPrinters()
+                    }
+                })
+            }
+
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                wifiPrintersByName.remove(serviceInfo.serviceName)
+                publishWifiPrinters()
+            }
+
+            override fun onDiscoveryStopped(serviceType: String) {
+                _uiState.value = _uiState.value.copy(isScanningWifi = false)
+            }
+
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                discoveryListener?.let { runCatching { nsdManager.stopServiceDiscovery(it) } }
+                discoveryListener = null
+                releaseMulticastLock()
+                _uiState.value = _uiState.value.copy(
+                    isScanningWifi = false,
+                    errorMessage = "Wi-Fi printer discovery failed ($errorCode).",
+                )
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                discoveryListener?.let { runCatching { nsdManager.stopServiceDiscovery(it) } }
+                discoveryListener = null
+                releaseMulticastLock()
+                _uiState.value = _uiState.value.copy(
+                    isScanningWifi = false,
+                    errorMessage = "Wi-Fi printer scan could not stop ($errorCode).",
+                )
+            }
+        }
+
+        try {
+            acquireMulticastLock()
+            discoveryListener = listener
+            nsdManager.discoverServices(IPP_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+            _uiState.value = _uiState.value.copy(isScanningWifi = true, errorMessage = null)
+        } catch (exception: SecurityException) {
+            discoveryListener = null
+            releaseMulticastLock()
+            _uiState.value = _uiState.value.copy(
+                isScanningWifi = false,
+                wifiPermissionRequired = true,
+                errorMessage = "Allow local network access to discover Wi-Fi printers.",
+            )
+        } catch (exception: IllegalArgumentException) {
+            discoveryListener = null
+            releaseMulticastLock()
+            _uiState.value = _uiState.value.copy(
+                isScanningWifi = false,
+                errorMessage = "Wi-Fi printer discovery is unavailable on this device.",
+            )
+        }
+    }
+
+    fun stopWifiDiscovery() {
+        val listener = discoveryListener ?: return
+        discoveryListener = null
+        runCatching { nsdManager.stopServiceDiscovery(listener) }
+        releaseMulticastLock()
+        _uiState.value = _uiState.value.copy(isScanningWifi = false)
+    }
+
+    fun setWifiPermissionResult(granted: Boolean) {
+        _uiState.value = _uiState.value.copy(
+            wifiPermissionRequired = !granted,
+            wifiPermissionDenied = !granted,
+            errorMessage = if (granted) null else "Local network permission is needed to find Wi-Fi printers.",
+        )
+        if (granted) startWifiDiscovery()
+    }
+
+    fun markWifiPermissionRequired() {
+        _uiState.value = _uiState.value.copy(wifiPermissionRequired = true)
+    }
+
+    private fun publishWifiPrinters() {
+        _uiState.value = _uiState.value.copy(wifiPrinters = wifiPrintersByName.values.toList())
+    }
+
+    private fun registerUsbReceiver() {
+        if (receiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(ACTION_USB_PERMISSION)
+        }
+        ContextCompat.registerReceiver(
+            appContext,
+            usbReceiver,
+            filter,
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        receiverRegistered = true
+    }
+
+    private fun requestUsbPermission(device: UsbDevice) {
+        pendingUsbPermissions.add(device.deviceId)
+        val permissionIntent = PendingIntent.getBroadcast(
+            appContext,
+            device.deviceId,
+            Intent(ACTION_USB_PERMISSION).setPackage(appContext.packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            },
+        )
+        usbManager.requestPermission(device, permissionIntent)
+    }
+
+    private fun acquireMulticastLock() {
+        if (multicastLock?.isHeld == true) return
+        multicastLock = wifiManager.createMulticastLock("PocketPrintNsdDiscovery").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        multicastLock?.let { lock ->
+            if (lock.isHeld) lock.release()
+        }
+        multicastLock = null
+    }
+
+    override fun onCleared() {
+        stopWifiDiscovery()
+        if (receiverRegistered) {
+            runCatching { appContext.unregisterReceiver(usbReceiver) }
+            receiverRegistered = false
+        }
+        super.onCleared()
+    }
+
+    private fun Int.toHexId(): String = "0x${toString(16).uppercase().padStart(4, '0')}"
+
+    private fun Intent.usbDevice(): UsbDevice? = if (Build.VERSION.SDK_INT >= 33) {
+        getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+    } else {
+        @Suppress("DEPRECATION")
+        getParcelableExtra(UsbManager.EXTRA_DEVICE)
+    }
+
+    companion object {
+        const val IPP_SERVICE_TYPE = "_ipp._tcp"
+        const val ACCESS_LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+        private const val ACTION_USB_PERMISSION = "com.real.pocketprint.USB_PERMISSION"
+        private const val REQUEST_GET_PORT_STATUS = 1
+        private const val USB_RECIPIENT_INTERFACE = 0x01
+        private const val USB_CONTROL_TIMEOUT_MS = 1500
+        private const val CAPTURE_VENDOR_ID = 0x04B8
+        private const val CAPTURE_PRODUCT_ID = 0x1188
+        private const val TEST_CAPTURE_ASSET = "l3215_test.prn"
+        private const val USB_WRITE_CHUNK_SIZE = 4096
+        private const val USB_BULK_TIMEOUT_MS = 5000
+        private const val TEST_CAPTURE_BYTES = 6_772_637L
+    }
+}
