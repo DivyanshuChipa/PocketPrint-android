@@ -23,6 +23,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.real.pocketprint.util.AppLogger
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
@@ -344,10 +345,16 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
                         usbTransferStatus = "Claiming interface ${printerInterface.id} · endpoint 0x${outEndpoint.address.toString(16).uppercase().padStart(2, '0')} OUT.",
                     )
                 }
+                AppLogger.log("USB", "Claiming interface ${printerInterface.id}...")
                 connection = usbManager.openDevice(device) ?: error("Could not open the USB printer.")
-                if (!connection.claimInterface(printerInterface, true)) error("Could not claim USB printer interface ${printerInterface.id}.")
+                if (!connection.claimInterface(printerInterface, true)) {
+                    AppLogger.log("USB", "Failed to claim interface ${printerInterface.id}.")
+                    error("Could not claim USB printer interface ${printerInterface.id}.")
+                }
+                AppLogger.log("USB", "Interface ${printerInterface.id} claimed successfully.")
                 claimed = printerInterface
                 var sent = 0L
+                var attempts = 0
                 while (sent < totalBytes) {
                     coroutineContext.ensureActive()
                     val offset = sent.toInt()
@@ -356,9 +363,19 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
                     val chunkStart = System.currentTimeMillis()
                     while (written <= 0) {
                         coroutineContext.ensureActive()
+                        checkPrinterPortStatus(connection!!, printerInterface.id)
+                        AppLogger.log("USB", "Writing chunk offset $offset, length $requestLength (attempt ${attempts + 1})...")
                         written = connection!!.bulkTransfer(outEndpoint, payload, offset, requestLength, USB_BULK_TIMEOUT_MS)
-                        if (written > 0) break
+                        checkPrinterPortStatus(connection!!, printerInterface.id)
+                        if (written > 0) {
+                            AppLogger.log("USB", "Chunk written: $written bytes (sent $sent/$totalBytes).")
+                            attempts = 0
+                            break
+                        }
+                        attempts++
+                        AppLogger.log("USB", "bulkTransfer returned $written (retry attempt $attempts)...")
                         if (System.currentTimeMillis() - chunkStart > 30_000) {
+                            AppLogger.log("USB", "USB write timed out after $sent of $totalBytes bytes (printer paused/charging).")
                             error("USB write timed out after $sent of $totalBytes bytes (printer paused/charging).")
                         }
                         kotlinx.coroutines.delay(500)
@@ -375,6 +392,7 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
                     )
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                AppLogger.log("USB", "USB transfer cancelled after ${_uiState.value.usbTransferSentBytes} bytes.")
                 withContext(NonCancellable + Dispatchers.Main) {
                     _uiState.value = _uiState.value.copy(
                         usbTransferInProgress = false,
@@ -383,10 +401,11 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
                 }
                 throw cancelled
             } catch (failure: Exception) {
+                AppLogger.log("USB", "USB print failed: ${failure.message}")
                 withContext(Dispatchers.Main) {
                     _uiState.value = _uiState.value.copy(
                         usbTransferInProgress = false,
-                        usbTransferStatus = "USB test-page transfer failed: ${failure.message ?: "USB error"}",
+                        usbTransferStatus = "USB print failed: ${failure.message ?: "USB error"}",
                     )
                 }
             } finally {
@@ -397,6 +416,34 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         }
         usbTransferJob = job
         return job
+    }
+
+    private fun checkPrinterPortStatus(
+        connection: android.hardware.usb.UsbDeviceConnection,
+        interfaceId: Int,
+    ) {
+        val statusBytes = ByteArray(1)
+        val statusRead = connection.controlTransfer(
+            UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_CLASS or USB_RECIPIENT_INTERFACE,
+            REQUEST_GET_PORT_STATUS,
+            0,
+            interfaceId,
+            statusBytes,
+            statusBytes.size,
+            USB_CONTROL_TIMEOUT_MS,
+        )
+        if (statusRead != 1) {
+            error("Printer status unavailable — printing stopped for safety.")
+        }
+
+        val status = statusBytes[0].toInt() and 0xFF
+        AppLogger.log("USB", "GET_PORT_STATUS byte: 0x${status.toString(16).uppercase().padStart(2, '0')}")
+        if (status and USB_PORT_STATUS_PAPER_EMPTY != 0) {
+            error("Paper out — printing stopped.")
+        }
+        if (status and USB_PORT_STATUS_NO_ERROR == 0) {
+            error("Printer error — printing stopped.")
+        }
     }
 
     fun cancelUsbTestCapture() {
@@ -640,10 +687,12 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         private const val REQUEST_GET_PORT_STATUS = 1
         private const val USB_RECIPIENT_INTERFACE = 0x01
         private const val USB_CONTROL_TIMEOUT_MS = 1500
+        private const val USB_PORT_STATUS_PAPER_EMPTY = 0x20
+        private const val USB_PORT_STATUS_NO_ERROR = 0x08
         private const val CAPTURE_VENDOR_ID = 0x04B8
         private const val CAPTURE_PRODUCT_ID = 0x1188
         private const val TEST_CAPTURE_ASSET = "l3215_test.prn"
         private const val USB_WRITE_CHUNK_SIZE = 4096
-        private const val USB_BULK_TIMEOUT_MS = 30000
+        private const val USB_BULK_TIMEOUT_MS = 1000
     }
 }

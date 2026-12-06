@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.OfflineBolt
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
@@ -43,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -99,6 +102,7 @@ fun HomeScreen(
     var usbCaptureDeviceToConfirm by remember { mutableStateOf<Int?>(null) }
     var showGeneratedUsbConfirmation by remember { mutableStateOf(false) }
     var generatedUsbDeviceToConfirm by remember { mutableStateOf<Int?>(null) }
+    var showLogsDialog by remember { mutableStateOf(false) }
     val actions = listOf(
         HomeAction("Print Document", "PDF, DOCX, TXT", Icons.Rounded.Description, onPrintDocumentClick),
         HomeAction("Print Photo", "JPG, PNG, HEIC", Icons.Rounded.Image, onPrintPhotoClick),
@@ -118,7 +122,10 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            HomeHeader(onPrinterSettingsClick = onPrinterSettingsClick)
+            HomeHeader(
+                onPrinterSettingsClick = onPrinterSettingsClick,
+                onShowLogsClick = { showLogsDialog = true },
+            )
         }
         item {
             PrinterStatusCard(
@@ -217,10 +224,53 @@ fun HomeScreen(
             },
         )
     }
+
+    if (showLogsDialog) {
+        val logs by com.real.pocketprint.util.AppLogger.logsFlow.collectAsState()
+        val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = { showLogsDialog = false },
+            title = { Text("Debug Logs") },
+            text = {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().height(300.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(logs) { logEntry ->
+                            Text(
+                                text = logEntry,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(logs.joinToString("\n")))
+                }) { Text("Copy") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { com.real.pocketprint.util.AppLogger.clear() }) { Text("Clear") }
+                    TextButton(onClick = { showLogsDialog = false }) { Text("Close") }
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun HomeHeader(onPrinterSettingsClick: () -> Unit) {
+private fun HomeHeader(
+    onPrinterSettingsClick: () -> Unit,
+    onShowLogsClick: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -247,15 +297,28 @@ private fun HomeHeader(onPrinterSettingsClick: () -> Unit) {
                 )
             }
         }
-        Surface(
-            onClick = onPrinterSettingsClick,
-            modifier = Modifier.size(40.dp),
-            shape = CircleShape,
-            color = surfaceLowColor(),
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Tune, contentDescription = "Printer settings")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+                onClick = onShowLogsClick,
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = surfaceLowColor(),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.List, contentDescription = "Debug logs")
+                }
+            }
+            Surface(
+                onClick = onPrinterSettingsClick,
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = surfaceLowColor(),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Tune, contentDescription = "Printer settings")
+                }
             }
         }
     }
