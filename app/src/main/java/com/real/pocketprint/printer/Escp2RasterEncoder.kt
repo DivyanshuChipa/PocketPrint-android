@@ -3,10 +3,14 @@ package com.real.pocketprint.printer
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
 import android.graphics.Paint
 import android.graphics.Rect
 import java.io.ByteArrayOutputStream
 import java.util.Arrays
+import kotlin.math.roundToInt
+
+enum class PrintQuality { DRAFT, STANDARD, STANDARD_VIVID, PHOTO }
 
 /**
  * Advanced encoder for multi-band full-page raster rendering at 360 DPI with staggered nozzle bank offsets and 2-pass interleave.
@@ -74,7 +78,12 @@ object Escp2RasterEncoder {
     }
 
     /** Encodes a full-page Bitmap into multi-band staggered nozzle offset ESC/P2 raster bytes using the captured template. */
-    fun encodeFullPage(bitmap: Bitmap, capturedTemplate: ByteArray, isColor: Boolean = true): ByteArray {
+    fun encodeFullPage(
+        bitmap: Bitmap,
+        capturedTemplate: ByteArray,
+        isColor: Boolean = true,
+        quality: PrintQuality = PrintQuality.STANDARD,
+    ): ByteArray {
         val width = bitmap.width
         val originalHeight = bitmap.height
         require(width == TEST_BITMAP_WIDTH || width == PHOTO_BITMAP_WIDTH) {
@@ -94,6 +103,12 @@ object Escp2RasterEncoder {
         val paddedPixels = IntArray(width * paddedHeight)
         Arrays.fill(paddedPixels, Color.WHITE)
         bitmap.getPixels(paddedPixels, 0, width, 0, 0, width, originalHeight)
+        if (isColor && quality == PrintQuality.STANDARD_VIVID) {
+            val saturation = ColorMatrix().apply { setSaturation(1.25f) }.getArray()
+            for (index in 0 until width * originalHeight) {
+                paddedPixels[index] = applyColorMatrix(paddedPixels[index], saturation)
+            }
+        }
 
         val output = ByteArrayOutputStream()
         output.write(capturedTemplate, 0, TEMPLATE_RASTER_OFFSET)
@@ -195,6 +210,20 @@ object Escp2RasterEncoder {
             if (b.toInt() != 0) return false
         }
         return true
+    }
+
+    private fun applyColorMatrix(color: Int, matrix: FloatArray): Int {
+        val red = Color.red(color).toFloat()
+        val green = Color.green(color).toFloat()
+        val blue = Color.blue(color).toFloat()
+        val alpha = Color.alpha(color).toFloat()
+
+        fun channel(row: Int): Int = (
+            matrix[row] * red + matrix[row + 1] * green + matrix[row + 2] * blue +
+                matrix[row + 3] * alpha + matrix[row + 4]
+            ).roundToInt().coerceIn(0, 255)
+
+        return Color.argb(alpha.roundToInt().coerceIn(0, 255), channel(0), channel(5), channel(10))
     }
 
     private fun packChannelWithDithering(

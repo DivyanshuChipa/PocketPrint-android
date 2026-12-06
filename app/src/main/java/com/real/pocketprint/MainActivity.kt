@@ -228,7 +228,7 @@ class MainActivity : ComponentActivity() {
                                                         }
                                                         try {
                                                             val encoded = withContext(Dispatchers.Default) {
-                                                                Escp2RasterEncoder.encodeFullPage(bitmap, template, options.isColor)
+                                                                Escp2RasterEncoder.encodeFullPage(bitmap, template, options.isColor, options.quality)
                                                             }
                                                             discoveryViewModel.sendEncodedPayload(deviceId, encoded, "${printSource.name} · page ${pageIndex + 1}")
                                                         } finally { bitmap.recycle() }

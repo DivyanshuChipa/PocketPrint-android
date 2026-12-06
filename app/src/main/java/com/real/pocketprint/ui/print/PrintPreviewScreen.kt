@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -60,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.printer.PrinterDiscoveryUiState
+import com.real.pocketprint.printer.PrintQuality
 
 data class PrintSource(
     val name: String,
@@ -71,6 +73,7 @@ data class PrintOptions(
     val copies: Int,
     val isColor: Boolean,
     val paperSize: String,
+    val quality: PrintQuality = PrintQuality.STANDARD,
 )
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -90,6 +93,7 @@ fun PrintPreviewScreen(
     var paperSize by rememberSaveable(source.name) {
         mutableStateOf(if (source.isPhoto) "4×6" else "A4")
     }
+    var quality by rememberSaveable(source.name) { mutableStateOf(PrintQuality.STANDARD) }
     var showProgress by rememberSaveable(source.name) { mutableStateOf(false) }
     var showUsbProgress by rememberSaveable(source.name) { mutableStateOf(false) }
 
@@ -116,7 +120,7 @@ fun PrintPreviewScreen(
                             showProgress = true
                         } else if (selectedTransport == "USB OTG") {
                             showUsbProgress = true
-                            onPrintUsb(source, PrintOptions(copies, colorMode, paperSize))
+                            onPrintUsb(source, PrintOptions(copies, colorMode, paperSize, quality))
                         }
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).height(52.dp),
@@ -204,6 +208,7 @@ fun PrintPreviewScreen(
 
             CopiesControl(copies = copies, onCopiesChange = { copies = it.coerceIn(1, 99) })
             ColorModeControl(colorMode = colorMode, onColorModeChange = { colorMode = it })
+            QualityControl(selected = quality, onSelected = { quality = it })
             PaperSizeControl(selected = paperSize, onSelected = { paperSize = it })
             Spacer(Modifier.height(4.dp))
         }
@@ -368,5 +373,38 @@ private fun PaperSizeControl(selected: String, onSelected: (String) -> Unit) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun QualityControl(selected: PrintQuality, onSelected: (PrintQuality) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Print Quality", style = MaterialTheme.typography.titleSmall)
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            PrintQuality.values().forEach { quality ->
+                val label = when (quality) {
+                    PrintQuality.DRAFT -> "Draft"
+                    PrintQuality.STANDARD -> "Standard"
+                    PrintQuality.STANDARD_VIVID -> "Standard Vivid"
+                    PrintQuality.PHOTO -> "Photo High"
+                }
+                FilterChip(
+                    selected = selected == quality,
+                    onClick = { onSelected(quality) },
+                    label = { Text(label) },
+                    leadingIcon = if (selected == quality) {
+                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    } else null,
+                )
+            }
+        }
+        Text(
+            "Standard Vivid is an experimental 1.25× saturation boost. Draft and Photo High still use Standard settings.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
