@@ -88,6 +88,7 @@ data class PrinterDiscoveryUiState(
     val usbTransferTotalBytes: Long = 0,
     val usbTransferInProgress: Boolean = false,
     val usbTransferStatus: String? = null,
+    val usbPrintProgressText: String? = null,
 )
 
 class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(application) {
@@ -236,10 +237,51 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    fun sendEncodedPayload(deviceId: Int, payload: ByteArray, jobName: String) {
-        startUsbPayload(deviceId, jobName, jobName) {
+    suspend fun sendEncodedPayload(deviceId: Int, payload: ByteArray, jobName: String) {
+        val transfer = startUsbPayload(deviceId, jobName, jobName) {
             payload
         }
+        transfer?.join() ?: error(_uiState.value.usbTransferStatus ?: "Could not start USB transfer.")
+        val status = _uiState.value.usbTransferStatus.orEmpty()
+        if (status.contains("failed", ignoreCase = true) || status.contains("cancelled", ignoreCase = true)) {
+            error(status)
+        }
+    }
+
+    fun beginUsbPrint(progressText: String) {
+        _uiState.value = _uiState.value.copy(
+            usbTransferInProgress = true,
+            usbTransferSentBytes = 0,
+            usbTransferTotalBytes = 0,
+            usbPrintProgressText = progressText,
+            usbTransferStatus = progressText,
+        )
+    }
+
+    fun updateUsbPrintProgress(progressText: String) {
+        _uiState.value = _uiState.value.copy(
+            usbTransferInProgress = true,
+            usbTransferSentBytes = 0,
+            usbTransferTotalBytes = 0,
+            usbPrintProgressText = progressText,
+            usbTransferStatus = progressText,
+        )
+    }
+
+    fun finishUsbPrint(status: String) {
+        _uiState.value = _uiState.value.copy(
+            usbTransferInProgress = false,
+            usbPrintProgressText = status,
+            usbTransferStatus = status,
+        )
+    }
+
+    fun failUsbPrint(message: String) {
+        _uiState.value = _uiState.value.copy(
+            usbTransferInProgress = false,
+            usbPrintProgressText = "Print failed · $message",
+            usbTransferStatus = "Print failed: $message",
+        )
     }
 
     private fun startUsbPayload(
@@ -247,25 +289,25 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         jobDescription: String,
         statusName: String,
         payloadFactory: suspend () -> ByteArray,
-    ) {
-        if (usbTransferJob?.isActive == true) return
+    ): Job? {
+        if (usbTransferJob?.isActive == true) return null
         val device = usbManager.deviceList.values.firstOrNull { it.deviceId == deviceId }
         if (device == null) {
             _uiState.value = _uiState.value.copy(usbTransferStatus = "USB printer is disconnected.")
             refreshUsbDevices(requestPermissions = false)
-            return
+            return null
         }
         if (device.vendorId != CAPTURE_VENDOR_ID || device.productId != CAPTURE_PRODUCT_ID) {
             _uiState.value = _uiState.value.copy(usbTransferStatus = "USB test pages are only enabled for EPSON VID 0x04B8 / PID 0x1188.")
-            return
+            return null
         }
         if (!usbManager.hasPermission(device)) {
             _uiState.value = _uiState.value.copy(usbTransferStatus = "Grant USB permission before sending the test page.")
             retryUsbPermission(deviceId)
-            return
+            return null
         }
 
-        usbTransferJob = viewModelScope.launch(Dispatchers.IO) {
+        val job = viewModelScope.launch(Dispatchers.IO) {
             var connection: android.hardware.usb.UsbDeviceConnection? = null
             var claimed: android.hardware.usb.UsbInterface? = null
             try {
@@ -310,8 +352,17 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
                     coroutineContext.ensureActive()
                     val offset = sent.toInt()
                     val requestLength = minOf(USB_WRITE_CHUNK_SIZE, payload.size - offset)
-                    val written = connection!!.bulkTransfer(outEndpoint, payload, offset, requestLength, USB_BULK_TIMEOUT_MS)
-                    if (written <= 0) error("USB write stopped after $sent of $totalBytes bytes (result $written).")
+                    var written = -1
+                    val chunkStart = System.currentTimeMillis()
+                    while (written <= 0) {
+                        coroutineContext.ensureActive()
+                        written = connection!!.bulkTransfer(outEndpoint, payload, offset, requestLength, USB_BULK_TIMEOUT_MS)
+                        if (written > 0) break
+                        if (System.currentTimeMillis() - chunkStart > 30_000) {
+                            error("USB write timed out after $sent of $totalBytes bytes (printer paused/charging).")
+                        }
+                        kotlinx.coroutines.delay(500)
+                    }
                     sent += written
                     withContext(Dispatchers.Main) {
                         _uiState.value = _uiState.value.copy(usbTransferSentBytes = sent)
@@ -344,6 +395,8 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
                 withContext(NonCancellable + Dispatchers.Main) { refreshUsbDevices(requestPermissions = false) }
             }
         }
+        usbTransferJob = job
+        return job
     }
 
     fun cancelUsbTestCapture() {
@@ -591,6 +644,6 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         private const val CAPTURE_PRODUCT_ID = 0x1188
         private const val TEST_CAPTURE_ASSET = "l3215_test.prn"
         private const val USB_WRITE_CHUNK_SIZE = 4096
-        private const val USB_BULK_TIMEOUT_MS = 5000
+        private const val USB_BULK_TIMEOUT_MS = 30000
     }
 }

@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.real.pocketprint.printer.WifiPrinterDetails
+import com.real.pocketprint.printer.PrinterDiscoveryUiState
 import de.gmuth.ipp.client.IppJob
 import de.gmuth.ipp.client.IppPrinter
 import de.gmuth.ipp.core.IppOperation
@@ -295,6 +296,81 @@ fun PrintingProgressSheet(
                 }
             }
             Spacer(Modifier.height(2.dp))
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun UsbPrintingProgressSheet(
+    state: PrinterDiscoveryUiState,
+    onDismiss: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = { if (!state.usbTransferInProgress) onDismiss() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = MaterialTheme.shapes.extraLarge,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Surface(
+                modifier = Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            ) {}
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Surface(
+                    modifier = Modifier.size(48.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Icon(
+                        if (state.usbTransferInProgress) Icons.Rounded.Print else Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.padding(11.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (state.usbTransferInProgress) "Printing over USB" else "USB print status",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text("Epson USB OTG", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(
+                state.usbPrintProgressText ?: state.usbTransferStatus ?: "Preparing print…",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (state.usbTransferInProgress) {
+                if (state.usbTransferTotalBytes > 0) {
+                    LinearProgressIndicator(
+                        progress = {
+                            (state.usbTransferSentBytes.toFloat() / state.usbTransferTotalBytes.toFloat()).coerceIn(0f, 1f)
+                        },
+                        modifier = Modifier.fillMaxWidth().height(10.dp),
+                    )
+                    Text(
+                        "${state.usbTransferSentBytes / 1024} / ${state.usbTransferTotalBytes / 1024} KB sent",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(10.dp))
+                }
+                OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Text("Cancel printing")
+                }
+            } else {
+                state.usbTransferStatus?.takeIf { it.contains("failed", true) || it.contains("error", true) }?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text("Done") }
+            }
         }
     }
 }

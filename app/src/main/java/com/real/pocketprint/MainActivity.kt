@@ -5,6 +5,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.provider.OpenableColumns
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.RectF
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -22,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -29,15 +35,21 @@ import com.real.pocketprint.ui.home.HomeScreen
 import com.real.pocketprint.ui.print.PrintJobViewModel
 import com.real.pocketprint.ui.print.PrintPreviewScreen
 import com.real.pocketprint.ui.print.PrintSource
+import com.real.pocketprint.ui.print.PrintOptions
 import com.real.pocketprint.printer.PrinterDiscoveryViewModel
 import com.real.pocketprint.printer.Escp2RasterEncoder
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.ui.theme.PocketPrintTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val printerDiscoveryViewModel: PrinterDiscoveryViewModel by viewModels()
+    private var usbPrintJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,19 +96,12 @@ class MainActivity : ComponentActivity() {
                         HomeScreen(
                             onPrintDocumentClick = {
                                 documentPicker.launch(
-                                    arrayOf(
-                                        "application/pdf",
-                                        "application/msword",
-                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                        "text/plain",
-                                    ),
+                                    arrayOf("application/pdf"),
                                 )
                             },
                             onPrintPhotoClick = { photoPicker.launch("image/*") },
                             onBrowseFilesClick = {
-                                documentPicker.launch(
-                                    arrayOf("application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain"),
-                                )
+                                documentPicker.launch(arrayOf("application/pdf"))
                             },
                             onRecentFileClick = { fileName ->
                                 showPrintPreview(
@@ -137,51 +142,110 @@ class MainActivity : ComponentActivity() {
                                 selectedWifiPrinter = selectedWifiPrinter,
                                 selectedTransport = selectedTransport,
                                 printJobViewModel = printJobViewModel,
-                                onPrintUsb = { printSource ->
+                                usbPrintState = discoveryState,
+                                onCancelUsbPrint = {
+                                    usbPrintJob?.cancel()
+                                    discoveryViewModel.cancelUsbTestCapture()
+                                },
+                                onPrintUsb = { printSource, options ->
                                     val deviceId = discoveryState.usbDevices.firstOrNull()?.deviceId
                                     if (deviceId != null) {
-                                        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                                        discoveryViewModel.beginUsbPrint("Preparing ${options.copies} ${if (options.copies == 1) "copy" else "copies"}…")
+                                        usbPrintJob?.cancel()
+                                        usbPrintJob = lifecycleScope.launch(Dispatchers.IO) {
+                                            var renderer: android.graphics.pdf.PdfRenderer? = null
+                                            var pfd: android.os.ParcelFileDescriptor? = null
                                             try {
-                                                val printWidth = Escp2RasterEncoder.TEST_BITMAP_WIDTH // 2880
-                                                val maxPageHeight = 4032
-                                                val bitmap = if (printSource.uri != null && printSource.name.endsWith(".pdf", true)) {
-                                                    val pfd = contentResolver.openFileDescriptor(printSource.uri, "r") ?: error("Cannot open PDF")
-                                                    val renderer = android.graphics.pdf.PdfRenderer(pfd)
-                                                    val page = renderer.openPage(0)
-                                                    val pageW = page.width
-                                                    val pageH = page.height
-                                                    val scale = printWidth.toFloat() / pageW.toFloat()
-                                                    val targetH = minOf(maxPageHeight, (pageH.toFloat() * scale).toInt())
-                                                    val bmp = android.graphics.Bitmap.createBitmap(printWidth, targetH, android.graphics.Bitmap.Config.ARGB_8888)
-                                                    val canvas = android.graphics.Canvas(bmp)
-                                                    canvas.drawColor(android.graphics.Color.WHITE)
-                                                    page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                                    page.close()
-                                                    renderer.close()
-                                                    pfd.close()
-                                                    bmp
-                                                } else if (printSource.uri != null) {
-                                                    val inputStream = contentResolver.openInputStream(printSource.uri) ?: error("Cannot open image")
-                                                    val original = android.graphics.BitmapFactory.decodeStream(inputStream)
-                                                    inputStream.close()
-                                                    val scale = printWidth.toFloat() / original.width.toFloat()
-                                                    val targetH = minOf(maxPageHeight, (original.height.toFloat() * scale).toInt())
-                                                    val scaled = android.graphics.Bitmap.createScaledBitmap(original, printWidth, targetH, true)
-                                                    if (scaled != original) original.recycle()
-                                                    scaled
-                                                } else {
-                                                    Escp2RasterEncoder.createColorBarTestBitmap()
+                                                val isPdf = printSource.uri != null && !printSource.isPhoto
+                                                if (isPdf) {
+                                                    pfd = contentResolver.openFileDescriptor(printSource.uri!!, "r")
+                                                        ?: error("Could not open the selected PDF.")
+                                                    renderer = android.graphics.pdf.PdfRenderer(pfd!!)
                                                 }
-
+                                                val pageCount = renderer?.pageCount ?: 1
+                                                val copies = options.copies.coerceIn(1, 99)
+                                                val targetWidth = if (options.paperSize == "4×6") {
+                                                    Escp2RasterEncoder.PHOTO_BITMAP_WIDTH
+                                                } else Escp2RasterEncoder.TEST_BITMAP_WIDTH
+                                                val targetHeight = if (options.paperSize == "4×6") {
+                                                    Escp2RasterEncoder.PHOTO_BITMAP_HEIGHT
+                                                } else 4032
                                                 val template = assets.open(Escp2RasterEncoder.TEMPLATE_ASSET).use { it.readBytes() }
-                                                val encoded = Escp2RasterEncoder.encodeFullPage(bitmap, template)
-                                                bitmap.recycle()
 
-                                                discoveryViewModel.sendEncodedPayload(deviceId, encoded, printSource.name)
-                                            } catch (_: Exception) {
-                                                // Handle error
+                                                for (copyIndex in 0 until copies) {
+                                                    for (pageIndex in 0 until pageCount) {
+                                                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                                        discoveryViewModel.updateUsbPrintProgress(
+                                                            "Printing page ${pageIndex + 1}/$pageCount · copy ${copyIndex + 1}/$copies",
+                                                        )
+                                                        val bitmap = when {
+                                                            renderer != null -> {
+                                                                val page = renderer!!.openPage(pageIndex)
+                                                                try {
+                                                                    val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                                                                    Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
+                                                                    val scale = minOf(targetWidth.toFloat() / page.width, targetHeight.toFloat() / page.height)
+                                                                    val drawWidth = page.width * scale
+                                                                    val drawHeight = page.height * scale
+                                                                    val left = (targetWidth - drawWidth) / 2f
+                                                                    val top = (targetHeight - drawHeight) / 2f
+                                                                    val matrix = Matrix().apply { setScale(scale, scale); postTranslate(left, top) }
+                                                                    val clip = Rect(left.toInt(), top.toInt(), (left + drawWidth).toInt(), (top + drawHeight).toInt())
+                                                                    page.render(output, clip, matrix, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                                                    output
+                                                                } finally { page.close() }
+                                                            }
+                                                            printSource.uri != null -> {
+                                                                val original = contentResolver.openInputStream(printSource.uri).use { stream ->
+                                                                    stream?.let { android.graphics.BitmapFactory.decodeStream(it) }
+                                                                } ?: error("The selected image could not be decoded.")
+                                                                try {
+                                                                    val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                                                                    val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
+                                                                    val scale = minOf(targetWidth.toFloat() / original.width, targetHeight.toFloat() / original.height)
+                                                                    val drawWidth = original.width * scale
+                                                                    val drawHeight = original.height * scale
+                                                                    val left = (targetWidth - drawWidth) / 2f
+                                                                    val top = (targetHeight - drawHeight) / 2f
+                                                                    canvas.drawBitmap(original, null, RectF(left, top, left + drawWidth, top + drawHeight), null)
+                                                                    output
+                                                                } finally { original.recycle() }
+                                                            }
+                                                            else -> {
+                                                                val bars = Escp2RasterEncoder.createColorBarTestBitmap()
+                                                                try {
+                                                                    val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                                                                    val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
+                                                                    val scale = minOf(targetWidth.toFloat() / bars.width, targetHeight.toFloat() / bars.height)
+                                                                    val drawWidth = bars.width * scale
+                                                                    val drawHeight = bars.height * scale
+                                                                    val left = (targetWidth - drawWidth) / 2f
+                                                                    val top = (targetHeight - drawHeight) / 2f
+                                                                    canvas.drawBitmap(bars, null, RectF(left, top, left + drawWidth, top + drawHeight), null)
+                                                                    output
+                                                                } finally { bars.recycle() }
+                                                            }
+                                                        }
+                                                        try {
+                                                            val encoded = withContext(Dispatchers.Default) {
+                                                                Escp2RasterEncoder.encodeFullPage(bitmap, template, options.isColor)
+                                                            }
+                                                            discoveryViewModel.sendEncodedPayload(deviceId, encoded, "${printSource.name} · page ${pageIndex + 1}")
+                                                        } finally { bitmap.recycle() }
+                                                    }
+                                                }
+                                                discoveryViewModel.finishUsbPrint("USB accepted ${pageCount * copies} page${if (pageCount * copies == 1) "" else "s"} for printing.")
+                                            } catch (cancelled: CancellationException) {
+                                                discoveryViewModel.finishUsbPrint("Printing cancelled.")
+                                            } catch (failure: Exception) {
+                                                discoveryViewModel.failUsbPrint(failure.message ?: "Could not print this file over USB.")
+                                            } finally {
+                                                renderer?.close()
+                                                pfd?.close()
                                             }
                                         }
+                                    } else {
+                                        discoveryViewModel.failUsbPrint("No USB printer is connected. Connect the Epson over OTG and retry.")
                                     }
                                 },
                                 onBack = { navController.popBackStack() },

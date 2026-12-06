@@ -59,11 +59,18 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.real.pocketprint.printer.WifiPrinterDetails
+import com.real.pocketprint.printer.PrinterDiscoveryUiState
 
 data class PrintSource(
     val name: String,
     val uri: Uri? = null,
     val isPhoto: Boolean = false,
+)
+
+data class PrintOptions(
+    val copies: Int,
+    val isColor: Boolean,
+    val paperSize: String,
 )
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -73,7 +80,9 @@ fun PrintPreviewScreen(
     selectedWifiPrinter: WifiPrinterDetails?,
     selectedTransport: String,
     printJobViewModel: PrintJobViewModel,
-    onPrintUsb: (PrintSource) -> Unit,
+    usbPrintState: PrinterDiscoveryUiState,
+    onPrintUsb: (PrintSource, PrintOptions) -> Unit,
+    onCancelUsbPrint: () -> Unit,
     onBack: () -> Unit,
 ) {
     var copies by rememberSaveable(source.name) { mutableIntStateOf(1) }
@@ -82,6 +91,7 @@ fun PrintPreviewScreen(
         mutableStateOf(if (source.isPhoto) "4×6" else "A4")
     }
     var showProgress by rememberSaveable(source.name) { mutableStateOf(false) }
+    var showUsbProgress by rememberSaveable(source.name) { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -105,8 +115,8 @@ fun PrintPreviewScreen(
                             printJobViewModel.startPrint(source, selectedWifiPrinter, copies, paperSize, colorMode)
                             showProgress = true
                         } else if (selectedTransport == "USB OTG") {
-                            onPrintUsb(source)
-                            onBack()
+                            showUsbProgress = true
+                            onPrintUsb(source, PrintOptions(copies, colorMode, paperSize))
                         }
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).height(52.dp),
@@ -206,6 +216,14 @@ fun PrintPreviewScreen(
             onCancel = {
                 printJobViewModel.cancelPrint()
             },
+        )
+    }
+
+    if (showUsbProgress) {
+        UsbPrintingProgressSheet(
+            state = usbPrintState,
+            onDismiss = { if (!usbPrintState.usbTransferInProgress) showUsbProgress = false },
+            onCancel = onCancelUsbPrint,
         )
     }
 }

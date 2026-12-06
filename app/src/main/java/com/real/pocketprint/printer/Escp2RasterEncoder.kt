@@ -20,6 +20,8 @@ import java.util.Arrays
 object Escp2RasterEncoder {
     const val TEMPLATE_ASSET = "simple_test.prn"
     const val TEST_BITMAP_WIDTH = 2880 // 8 inches printable width at 360 DPI
+    const val PHOTO_BITMAP_WIDTH = 1440 // 4 inches at 360 DPI
+    const val PHOTO_BITMAP_HEIGHT = 2160 // 6 inches at 360 DPI
     const val TEST_BITMAP_HEIGHT = 60  // 60 lines per pass matching nozzle rows
     private const val TEMPLATE_RASTER_OFFSET = 65_904
 
@@ -39,8 +41,8 @@ object Escp2RasterEncoder {
     private val HORIZONTAL_RESET = byteArrayOf(
         0x0D.toByte(),
         0x1B, 0x28, 0x24, 0x04, 0x00,
-        0xE0.toByte(), 0x00, 0x00, 0x00
-    ) // 0x0D + ESC ( $ 04 00 E0 00 00 00 (x_offset = 224)
+        0x30.toByte(), 0x00, 0x00, 0x00
+    ) // 0x0D + ESC ( $ 04 00 30 00 00 00 (x_offset = 48 -> exact A4 center)
 
     private val VERTICAL_ADVANCE_PASS1 = byteArrayOf(
         0x1B, 0x28, 0x76, 0x04, 0x00,
@@ -72,10 +74,12 @@ object Escp2RasterEncoder {
     }
 
     /** Encodes a full-page Bitmap into multi-band staggered nozzle offset ESC/P2 raster bytes using the captured template. */
-    fun encodeFullPage(bitmap: Bitmap, capturedTemplate: ByteArray): ByteArray {
+    fun encodeFullPage(bitmap: Bitmap, capturedTemplate: ByteArray, isColor: Boolean = true): ByteArray {
         val width = bitmap.width
         val originalHeight = bitmap.height
-        require(width == TEST_BITMAP_WIDTH) { "Width must be exactly $TEST_BITMAP_WIDTH pixels for A4 360 DPI." }
+        require(width == TEST_BITMAP_WIDTH || width == PHOTO_BITMAP_WIDTH) {
+            "Width must be $TEST_BITMAP_WIDTH pixels (A4) or $PHOTO_BITMAP_WIDTH pixels (4×6) at 360 DPI."
+        }
         require(capturedTemplate.size > TEMPLATE_RASTER_OFFSET + 54) { "The captured Epson job template is incomplete." }
 
         val footerStart = findLastSequence(capturedTemplate, byteArrayOf(0x0D, 0x0C, 0x1B, 0x40))
@@ -99,7 +103,7 @@ object Escp2RasterEncoder {
         for (y in 0 until originalHeight + 240 step 120) {
             // --- PASS 1: Even rows (0, 2, 4, ... 58) ---
             var pass1WrittenCount = 0
-            inkChannels.forEach { channel ->
+            (if (isColor) inkChannels else inkChannels.take(1)).forEach { channel ->
                 val channelBaseY = y + channel.offsetDelta
                 val pass1Rows = 60
                 val pass1Pixels = IntArray(width * pass1Rows)
@@ -112,7 +116,7 @@ object Escp2RasterEncoder {
                     }
                 }
 
-                val raster = packChannelWithDithering(pass1Pixels, width, pass1Rows, rowBytes, channel.component)
+                val raster = packChannelWithDithering(pass1Pixels, width, pass1Rows, rowBytes, channel.component, monochrome = !isColor)
                 if (!isAllWhite(raster)) {
                     if (pass1WrittenCount > 0) {
                         output.write(HORIZONTAL_RESET)
@@ -137,7 +141,7 @@ object Escp2RasterEncoder {
 
             // --- PASS 2: Odd rows (1, 3, 5, ... 59) ---
             var pass2WrittenCount = 0
-            inkChannels.forEach { channel ->
+            (if (isColor) inkChannels else inkChannels.take(1)).forEach { channel ->
                 val channelBaseY = y + channel.offsetDelta
                 val pass2Rows = 60
                 val pass2Pixels = IntArray(width * pass2Rows)
@@ -150,7 +154,7 @@ object Escp2RasterEncoder {
                     }
                 }
 
-                val raster = packChannelWithDithering(pass2Pixels, width, pass2Rows, rowBytes, channel.component)
+                val raster = packChannelWithDithering(pass2Pixels, width, pass2Rows, rowBytes, channel.component, monochrome = !isColor)
                 if (!isAllWhite(raster)) {
                     if (pass2WrittenCount > 0) {
                         output.write(HORIZONTAL_RESET)
@@ -199,10 +203,17 @@ object Escp2RasterEncoder {
         height: Int,
         rowBytes: Int,
         component: Int,
+        monochrome: Boolean,
     ): ByteArray {
         val buffer = FloatArray(width * height)
         for (i in pixels.indices) {
-            buffer[i] = cmykCoverage(pixels[i], component).toFloat()
+            val color = pixels[i]
+            buffer[i] = if (monochrome) {
+                val luminance = 0.299f * Color.red(color) + 0.587f * Color.green(color) + 0.114f * Color.blue(color)
+                (255f - luminance).coerceIn(0f, 255f)
+            } else {
+                cmykCoverage(color, component).toFloat()
+            }
         }
 
         val output = ByteArray(rowBytes * height)
