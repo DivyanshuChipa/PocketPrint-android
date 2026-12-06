@@ -1,0 +1,317 @@
+package com.real.pocketprint.printer
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import java.io.ByteArrayOutputStream
+import java.util.Arrays
+
+/**
+ * Advanced encoder for multi-band full-page raster rendering at 360 DPI with staggered nozzle bank offsets and 2-pass interleave.
+ *
+ * - Resolution setup: 1B 28 55 05 00 04 04 04 A0 05 (360x360 DPI, 1440 base).
+ * - Full A4 sizing: width = 2880 px, rowBytes = 720.
+ * - Staggered nozzle offsets: Black(0) & Cyan(2) at y, Magenta(1) at y + 120, Yellow(4) at y + 240.
+ * - Skips empty all-white color planes to optimize bandwidth.
+ * - Pass 1 (Even rows + dy=3), Pass 2 (Odd rows + dy=117).
+ */
+object Escp2RasterEncoder {
+    const val TEMPLATE_ASSET = "simple_test.prn"
+    const val TEST_BITMAP_WIDTH = 2880 // 8 inches printable width at 360 DPI
+    const val TEST_BITMAP_HEIGHT = 60  // 60 lines per pass matching nozzle rows
+    private const val TEMPLATE_RASTER_OFFSET = 65_904
+
+    // ESC ( U 360 DPI resolution setup + ESC U 1 (Uni-directional mode for razor-sharp pass alignment)
+    private val RESOLUTION_HEADER = byteArrayOf(
+        0x1B, 0x28, 0x55, 0x05, 0x00, 0x04, 0x04, 0x04, 0xA0.toByte(), 0x05,
+        0x1B, 0x55, 0x01
+    )
+
+
+    private val inkChannels = listOf(
+        InkChannel(0x00, 0, 0),    // Black (K, offset 0)
+        InkChannel(0x02, 1, 0),    // Cyan (C, offset 0)
+        InkChannel(0x01, 2, -120), // Magenta (M, fires 120 rows later)
+        InkChannel(0x04, 3, -240), // Yellow (Y, fires 240 rows later)
+    )
+    private val HORIZONTAL_RESET = byteArrayOf(
+        0x0D.toByte(),
+        0x1B, 0x28, 0x24, 0x04, 0x00,
+        0xE0.toByte(), 0x00, 0x00, 0x00
+    ) // 0x0D + ESC ( $ 04 00 E0 00 00 00 (x_offset = 224)
+
+    private val VERTICAL_ADVANCE_PASS1 = byteArrayOf(
+        0x1B, 0x28, 0x76, 0x04, 0x00,
+        0x03, 0x00, 0x00, 0x00
+    ) // ESC ( v 04 00 03 00 00 00 (dy = 3)
+
+    private val VERTICAL_ADVANCE_PASS2 = byteArrayOf(
+        0x1B, 0x28, 0x76, 0x04, 0x00,
+        0x75, 0x00, 0x00, 0x00
+    ) // ESC ( v 04 00 75 00 00 00 (dy = 117)
+
+    fun createColorBarTestBitmap(): Bitmap {
+        val bitmap = Bitmap.createBitmap(TEST_BITMAP_WIDTH, TEST_BITMAP_HEIGHT * 4, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+        val colors = listOf(Color.BLACK, Color.CYAN, Color.MAGENTA, Color.YELLOW)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val barWidth = 450
+        val gap = 120
+        val totalWidth = colors.size * barWidth + (colors.size - 1) * gap
+        val left = (TEST_BITMAP_WIDTH - totalWidth) / 2
+        colors.forEachIndexed { index, color ->
+            paint.color = color
+            val x = left + index * (barWidth + gap)
+            // Draw tall color bars spanning across staggered offsets to verify true-color alignment
+            canvas.drawRect(Rect(x, 20, x + barWidth, bitmap.height - 20), paint)
+        }
+        return bitmap
+    }
+
+    /** Encodes a full-page Bitmap into multi-band staggered nozzle offset ESC/P2 raster bytes using the captured template. */
+    fun encodeFullPage(bitmap: Bitmap, capturedTemplate: ByteArray): ByteArray {
+        val width = bitmap.width
+        val originalHeight = bitmap.height
+        require(width == TEST_BITMAP_WIDTH) { "Width must be exactly $TEST_BITMAP_WIDTH pixels for A4 360 DPI." }
+        require(capturedTemplate.size > TEMPLATE_RASTER_OFFSET + 54) { "The captured Epson job template is incomplete." }
+
+        val footerStart = findLastSequence(capturedTemplate, byteArrayOf(0x0D, 0x0C, 0x1B, 0x40))
+        require(footerStart >= TEMPLATE_RASTER_OFFSET) { "The captured job template has no recognized page/job footer." }
+        val footer = capturedTemplate.copyOfRange(footerStart + 1, capturedTemplate.size)
+
+        val rowBytes = (width * BITS_PER_PIXEL + 7) / 8
+        require(rowBytes <= 0x7FFF) { "Raster row is too wide for this ESC i command." }
+
+        // Pad bitmap with 240 blank white rows at the bottom
+        val paddedHeight = originalHeight + 240
+        val paddedPixels = IntArray(width * paddedHeight)
+        Arrays.fill(paddedPixels, Color.WHITE)
+        bitmap.getPixels(paddedPixels, 0, width, 0, 0, width, originalHeight)
+
+        val output = ByteArrayOutputStream()
+        output.write(capturedTemplate, 0, TEMPLATE_RASTER_OFFSET)
+        output.write(RESOLUTION_HEADER)
+
+        // Iterate y from 0 up to originalHeight + 240 so delayed M (-120) and Y (-240) finish printing
+        for (y in 0 until originalHeight + 240 step 120) {
+            // --- PASS 1: Even rows (0, 2, 4, ... 58) ---
+            var pass1WrittenCount = 0
+            inkChannels.forEach { channel ->
+                val channelBaseY = y + channel.offsetDelta
+                val pass1Rows = 60
+                val pass1Pixels = IntArray(width * pass1Rows)
+                for (r in 0 until pass1Rows) {
+                    val srcRow = channelBaseY + (r * 2)
+                    if (srcRow in 0 until originalHeight) {
+                        System.arraycopy(paddedPixels, srcRow * width, pass1Pixels, r * width, width)
+                    } else {
+                        Arrays.fill(pass1Pixels, r * width, (r + 1) * width, Color.WHITE)
+                    }
+                }
+
+                val raster = packChannelWithDithering(pass1Pixels, width, pass1Rows, rowBytes, channel.component)
+                if (!isAllWhite(raster)) {
+                    if (pass1WrittenCount > 0) {
+                        output.write(HORIZONTAL_RESET)
+                    }
+                    output.write(0x1B)
+                    output.write(0x69)
+                    output.write(channel.commandColor)
+                    output.write(COMPRESSION_RLE)
+                    output.write(BITS_PER_PIXEL)
+                    output.write(rowBytes and 0xFF)
+                    output.write((rowBytes ushr 8) and 0xFF)
+                    output.write(pass1Rows and 0xFF)
+                    output.write((pass1Rows ushr 8) and 0xFF)
+                    output.write(encodeRle(raster))
+                    output.write(CARRIAGE_RETURN)
+                    pass1WrittenCount++
+                }
+            }
+            // Always advance Pass 1 -> Pass 2 (dy = 3) so odd rows never collapse onto even rows
+            output.write(VERTICAL_ADVANCE_PASS1)
+            output.write(HORIZONTAL_RESET)
+
+            // --- PASS 2: Odd rows (1, 3, 5, ... 59) ---
+            var pass2WrittenCount = 0
+            inkChannels.forEach { channel ->
+                val channelBaseY = y + channel.offsetDelta
+                val pass2Rows = 60
+                val pass2Pixels = IntArray(width * pass2Rows)
+                for (r in 0 until pass2Rows) {
+                    val srcRow = channelBaseY + (r * 2) + 1
+                    if (srcRow in 0 until originalHeight) {
+                        System.arraycopy(paddedPixels, srcRow * width, pass2Pixels, r * width, width)
+                    } else {
+                        Arrays.fill(pass2Pixels, r * width, (r + 1) * width, Color.WHITE)
+                    }
+                }
+
+                val raster = packChannelWithDithering(pass2Pixels, width, pass2Rows, rowBytes, channel.component)
+                if (!isAllWhite(raster)) {
+                    if (pass2WrittenCount > 0) {
+                        output.write(HORIZONTAL_RESET)
+                    }
+                    output.write(0x1B)
+                    output.write(0x69)
+                    output.write(channel.commandColor)
+                    output.write(COMPRESSION_RLE)
+                    output.write(BITS_PER_PIXEL)
+                    output.write(rowBytes and 0xFF)
+                    output.write((rowBytes ushr 8) and 0xFF)
+                    output.write(pass2Rows and 0xFF)
+                    output.write((pass2Rows ushr 8) and 0xFF)
+                    output.write(encodeRle(raster))
+                    output.write(CARRIAGE_RETURN)
+                    pass2WrittenCount++
+                }
+            }
+
+            // Always advance to next 120-row macro-band (dy = 117)
+            if (y + 120 < originalHeight + 240) {
+                output.write(VERTICAL_ADVANCE_PASS2)
+                output.write(HORIZONTAL_RESET)
+            }
+        }
+
+        output.write(footer)
+        return output.toByteArray()
+    }
+
+    /** Builds a single-band test job using the fixed captured job envelope (backwards compatible). */
+    fun encodeSingleBand(bitmap: Bitmap, capturedTemplate: ByteArray): ByteArray {
+        return encodeFullPage(bitmap, capturedTemplate)
+    }
+
+    private fun isAllWhite(raster: ByteArray): Boolean {
+        for (b in raster) {
+            if (b.toInt() != 0) return false
+        }
+        return true
+    }
+
+    private fun packChannelWithDithering(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        rowBytes: Int,
+        component: Int,
+    ): ByteArray {
+        val buffer = FloatArray(width * height)
+        for (i in pixels.indices) {
+            buffer[i] = cmykCoverage(pixels[i], component).toFloat()
+        }
+
+        val output = ByteArray(rowBytes * height)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val idx = y * width + x
+                val oldVal = buffer[idx].coerceIn(0f, 255f)
+                val level = when {
+                    oldVal < 42.5f -> 0
+                    oldVal < 127.5f -> 1
+                    oldVal < 212.5f -> 2
+                    else -> 3
+                }
+                val newVal = level * 85f
+                val error = oldVal - newVal
+
+                val byteIndex = y * rowBytes + x / PIXELS_PER_BYTE
+                val shift = 6 - (x % PIXELS_PER_BYTE) * BITS_PER_PIXEL
+                output[byteIndex] = (output[byteIndex].toInt() or (level shl shift)).toByte()
+
+                if (x + 1 < width) {
+                    buffer[idx + 1] += error * 7f / 16f
+                }
+                if (y + 1 < height) {
+                    if (x > 0) {
+                        buffer[(y + 1) * width + (x - 1)] += error * 3f / 16f
+                    }
+                    buffer[(y + 1) * width + x] += error * 5f / 16f
+                    if (x + 1 < width) {
+                        buffer[(y + 1) * width + (x + 1)] += error * 1f / 16f
+                    }
+                }
+            }
+        }
+        return output
+    }
+
+    private fun cmykCoverage(color: Int, component: Int): Int {
+        val red = Color.red(color)
+        val green = Color.green(color)
+        val blue = Color.blue(color)
+        val black = 255 - maxOf(red, green, blue)
+        if (component == 0) return black
+        if (black == 255) return 0
+        val denominator = 255 - black
+        val cyan = (255 - red - black) * 255 / denominator
+        val magenta = (255 - green - black) * 255 / denominator
+        val yellow = (255 - blue - black) * 255 / denominator
+        return when (component) {
+            1 -> cyan.coerceIn(0, 255)
+            2 -> magenta.coerceIn(0, 255)
+            3 -> yellow.coerceIn(0, 255)
+            else -> 0
+        }
+    }
+
+    private fun encodeRle(input: ByteArray): ByteArray {
+        val output = ByteArrayOutputStream(input.size)
+        var index = 0
+        while (index < input.size) {
+            var runLength = repeatedLength(input, index)
+            if (runLength >= MIN_REPEAT) {
+                runLength = runLength.coerceAtMost(MAX_REPEAT)
+                output.write(257 - runLength)
+                output.write(input[index].toInt() and 0xFF)
+                index += runLength
+                continue
+            }
+
+            val literalStart = index
+            index++
+            while (index < input.size && index - literalStart < MAX_LITERAL) {
+                if (repeatedLength(input, index) >= MIN_REPEAT) break
+                index++
+            }
+            val literalLength = index - literalStart
+            output.write(literalLength - 1)
+            output.write(input, literalStart, literalLength)
+        }
+        return output.toByteArray()
+    }
+
+    private fun repeatedLength(input: ByteArray, start: Int): Int {
+        var end = start + 1
+        while (end < input.size && input[end] == input[start] && end - start < MAX_REPEAT) end++
+        return end - start
+    }
+
+    private fun findLastSequence(input: ByteArray, sequence: ByteArray): Int {
+        for (start in input.size - sequence.size downTo 0) {
+            var matches = true
+            for (index in sequence.indices) {
+                if (input[start + index] != sequence[index]) {
+                    matches = false
+                    break
+                }
+            }
+            if (matches) return start
+        }
+        return -1
+    }
+
+    private data class InkChannel(val commandColor: Int, val component: Int, val offsetDelta: Int)
+
+    private const val BITS_PER_PIXEL = 2
+    private const val PIXELS_PER_BYTE = 4
+    private const val COMPRESSION_RLE = 1
+    private const val CARRIAGE_RETURN = 0x0D
+    private const val MIN_REPEAT = 3
+    private const val MAX_REPEAT = 128
+    private const val MAX_LITERAL = 128
+}

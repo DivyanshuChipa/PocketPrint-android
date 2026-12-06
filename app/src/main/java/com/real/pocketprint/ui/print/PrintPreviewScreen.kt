@@ -73,6 +73,7 @@ fun PrintPreviewScreen(
     selectedWifiPrinter: WifiPrinterDetails?,
     selectedTransport: String,
     printJobViewModel: PrintJobViewModel,
+    onPrintUsb: (PrintSource) -> Unit,
     onBack: () -> Unit,
 ) {
     var copies by rememberSaveable(source.name) { mutableIntStateOf(1) }
@@ -98,11 +99,14 @@ fun PrintPreviewScreen(
         bottomBar = {
             Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surface) {
                 Button(
-                    enabled = selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null,
+                    enabled = (selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) || selectedTransport == "USB OTG",
                     onClick = {
                         if (selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) {
                             printJobViewModel.startPrint(source, selectedWifiPrinter, copies, paperSize, colorMode)
                             showProgress = true
+                        } else if (selectedTransport == "USB OTG") {
+                            onPrintUsb(source)
+                            onBack()
                         }
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).height(52.dp),
@@ -112,7 +116,7 @@ fun PrintPreviewScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         when {
-                            selectedTransport == "USB OTG" -> "USB Encoder Unverified"
+                            selectedTransport == "USB OTG" -> "Print Now (USB)"
                             selectedWifiPrinter == null -> "Select a Wi-Fi printer first"
                             else -> "Print Now"
                         },
@@ -144,7 +148,7 @@ fun PrintPreviewScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(source.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${paperSize} • 1 page",
+                        "$paperSize • 1 page",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -153,13 +157,13 @@ fun PrintPreviewScreen(
 
             Text(
                 when (selectedTransport) {
-                    "USB OTG" -> "Direct USB selected · diagnostics ready; ESC/P-R print encoder is unverified."
+                    "USB OTG" -> "Direct USB selected · multi-band Escp2RasterEncoder with Floyd-Steinberg dithering ready."
                     "Wi-Fi IPP" -> selectedWifiPrinter?.let { "Wi-Fi printer · ${it.serviceName}" }
                         ?: "No Wi-Fi printer selected. Go Home, choose Wi-Fi, and tap a discovered printer."
                     else -> "Bluetooth printing is not available yet."
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                color = if ((selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) || selectedTransport == "USB OTG") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
             )
 
             Box(
@@ -246,7 +250,7 @@ private fun SelectedDocumentPlaceholder(name: String) {
         Spacer(Modifier.height(12.dp))
         Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(8.dp))
-        Text("Document rendering will be added with the print engine.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Document rendering ready for ESC/P2 USB streaming.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

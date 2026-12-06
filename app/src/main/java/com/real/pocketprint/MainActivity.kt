@@ -30,8 +30,11 @@ import com.real.pocketprint.ui.print.PrintJobViewModel
 import com.real.pocketprint.ui.print.PrintPreviewScreen
 import com.real.pocketprint.ui.print.PrintSource
 import com.real.pocketprint.printer.PrinterDiscoveryViewModel
+import com.real.pocketprint.printer.Escp2RasterEncoder
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.ui.theme.PocketPrintTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val printerDiscoveryViewModel: PrinterDiscoveryViewModel by viewModels()
@@ -112,6 +115,7 @@ class MainActivity : ComponentActivity() {
                             selectedTransport = selectedTransport,
                             onTransportSelected = { selectedTransport = it },
                             onSendUsbTestCapture = discoveryViewModel::sendUsbTestCapture,
+                            onSendUsbGeneratedTestPage = discoveryViewModel::sendUsbGeneratedTestPage,
                             onCancelUsbTestCapture = discoveryViewModel::cancelUsbTestCapture,
                             onScanWifiPrintersClick = {
                                 if (Build.VERSION.SDK_INT >= 37 &&
@@ -133,6 +137,53 @@ class MainActivity : ComponentActivity() {
                                 selectedWifiPrinter = selectedWifiPrinter,
                                 selectedTransport = selectedTransport,
                                 printJobViewModel = printJobViewModel,
+                                onPrintUsb = { printSource ->
+                                    val deviceId = discoveryState.usbDevices.firstOrNull()?.deviceId
+                                    if (deviceId != null) {
+                                        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                                            try {
+                                                val printWidth = Escp2RasterEncoder.TEST_BITMAP_WIDTH // 2880
+                                                val maxPageHeight = 4032
+                                                val bitmap = if (printSource.uri != null && printSource.name.endsWith(".pdf", true)) {
+                                                    val pfd = contentResolver.openFileDescriptor(printSource.uri, "r") ?: error("Cannot open PDF")
+                                                    val renderer = android.graphics.pdf.PdfRenderer(pfd)
+                                                    val page = renderer.openPage(0)
+                                                    val pageW = page.width
+                                                    val pageH = page.height
+                                                    val scale = printWidth.toFloat() / pageW.toFloat()
+                                                    val targetH = minOf(maxPageHeight, (pageH.toFloat() * scale).toInt())
+                                                    val bmp = android.graphics.Bitmap.createBitmap(printWidth, targetH, android.graphics.Bitmap.Config.ARGB_8888)
+                                                    val canvas = android.graphics.Canvas(bmp)
+                                                    canvas.drawColor(android.graphics.Color.WHITE)
+                                                    page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                                    page.close()
+                                                    renderer.close()
+                                                    pfd.close()
+                                                    bmp
+                                                } else if (printSource.uri != null) {
+                                                    val inputStream = contentResolver.openInputStream(printSource.uri) ?: error("Cannot open image")
+                                                    val original = android.graphics.BitmapFactory.decodeStream(inputStream)
+                                                    inputStream.close()
+                                                    val scale = printWidth.toFloat() / original.width.toFloat()
+                                                    val targetH = minOf(maxPageHeight, (original.height.toFloat() * scale).toInt())
+                                                    val scaled = android.graphics.Bitmap.createScaledBitmap(original, printWidth, targetH, true)
+                                                    if (scaled != original) original.recycle()
+                                                    scaled
+                                                } else {
+                                                    Escp2RasterEncoder.createColorBarTestBitmap()
+                                                }
+
+                                                val template = assets.open(Escp2RasterEncoder.TEMPLATE_ASSET).use { it.readBytes() }
+                                                val encoded = Escp2RasterEncoder.encodeFullPage(bitmap, template)
+                                                bitmap.recycle()
+
+                                                discoveryViewModel.sendEncodedPayload(deviceId, encoded, printSource.name)
+                                            } catch (_: Exception) {
+                                                // Handle error
+                                            }
+                                        }
+                                    }
+                                },
                                 onBack = { navController.popBackStack() },
                             )
                         }

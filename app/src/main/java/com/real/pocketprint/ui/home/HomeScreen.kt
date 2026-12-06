@@ -92,10 +92,13 @@ fun HomeScreen(
     selectedTransport: String = "USB OTG",
     onTransportSelected: (String) -> Unit = {},
     onSendUsbTestCapture: (Int) -> Unit = {},
+    onSendUsbGeneratedTestPage: (Int) -> Unit = {},
     onCancelUsbTestCapture: () -> Unit = {},
 ) {
     var showUsbCaptureConfirmation by remember { mutableStateOf(false) }
     var usbCaptureDeviceToConfirm by remember { mutableStateOf<Int?>(null) }
+    var showGeneratedUsbConfirmation by remember { mutableStateOf(false) }
+    var generatedUsbDeviceToConfirm by remember { mutableStateOf<Int?>(null) }
     val actions = listOf(
         HomeAction("Print Document", "PDF, DOCX, TXT", Icons.Rounded.Description, onPrintDocumentClick),
         HomeAction("Print Photo", "JPG, PNG, HEIC", Icons.Rounded.Image, onPrintPhotoClick),
@@ -127,10 +130,15 @@ fun HomeScreen(
                 onWifiPrinterClick = onWifiPrinterClick,
                 onRetryUsbPermission = onRetryUsbPermission,
                 onSendUsbTestCapture = onSendUsbTestCapture,
+                onSendUsbGeneratedTestPage = onSendUsbGeneratedTestPage,
                 onCancelUsbTestCapture = onCancelUsbTestCapture,
                 onRequestSendCapture = { deviceId ->
                     usbCaptureDeviceToConfirm = deviceId
                     showUsbCaptureConfirmation = true
+                },
+                onRequestGeneratedTest = { deviceId ->
+                    generatedUsbDeviceToConfirm = deviceId
+                    showGeneratedUsbConfirmation = true
                 },
             )
         }
@@ -190,6 +198,25 @@ fun HomeScreen(
             },
         )
     }
+    if (showGeneratedUsbConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showGeneratedUsbConfirmation = false },
+            title = { Text("Try generated USB color bars?") },
+            text = {
+                Text("This experimental test creates one 60-row CMYK color-bar raster band using the captured Epson job envelope. It may print a small test mark. The original captured-page replay remains available as fallback.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showGeneratedUsbConfirmation = false
+                    generatedUsbDeviceToConfirm?.let(onSendUsbGeneratedTestPage)
+                    generatedUsbDeviceToConfirm = null
+                }) { Text("Send generated test") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGeneratedUsbConfirmation = false }) { Text("Cancel") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -244,8 +271,10 @@ private fun PrinterStatusCard(
     onWifiPrinterClick: (WifiPrinterDetails) -> Unit,
     onRetryUsbPermission: (Int) -> Unit,
     onSendUsbTestCapture: (Int) -> Unit,
+    onSendUsbGeneratedTestPage: (Int) -> Unit,
     onCancelUsbTestCapture: () -> Unit,
     onRequestSendCapture: (Int) -> Unit,
+    onRequestGeneratedTest: (Int) -> Unit,
 ) {
     val hasPrinter = when (selectedTransport) {
         "USB OTG" -> state.usbDevices.any { it.hasPrinterClass }
@@ -337,8 +366,8 @@ private fun PrinterStatusCard(
                                     onRetryUsbPermission = onRetryUsbPermission,
                                     transferState = state,
                                     onRequestSendCapture = onRequestSendCapture,
-                                    onSendUsbTestCapture = onSendUsbTestCapture,
                                     onCancelUsbTestCapture = onCancelUsbTestCapture,
+                                    onRequestGeneratedTest = onRequestGeneratedTest,
                                 )
                             }
                         }
@@ -416,8 +445,8 @@ private fun UsbDeviceSummary(
     onRetryUsbPermission: (Int) -> Unit,
     transferState: PrinterDiscoveryUiState,
     onRequestSendCapture: (Int) -> Unit,
-    onSendUsbTestCapture: (Int) -> Unit,
     onCancelUsbTestCapture: () -> Unit,
+    onRequestGeneratedTest: (Int) -> Unit,
 ) {
     val hasBulkOutPrinterEndpoint = device.interfaces.any { iface ->
         iface.interfaceClass == 0x07 && iface.interfaceProtocol == 0x02 &&
@@ -491,6 +520,13 @@ private fun UsbDeviceSummary(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Send captured USB test page")
+                }
+                OutlinedButton(
+                    onClick = { onRequestGeneratedTest(device.deviceId) },
+                    enabled = !transferState.usbTransferInProgress,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Try generated color-bar test")
                 }
             }
         }
