@@ -43,15 +43,16 @@ Record the phone model/Android version, exact printer product/manufacturer strin
 - Printer selection is available from the discovered Wi-Fi printer list on Home. The preview submits only PDF, JPEG, or PNG if the queue advertises that exact MIME type in `document-format-supported`; unsupported formats fail with the formats reported by the queue. The app does not treat `PdfRenderer` as an encoder.
 - The print request uses copies and, when advertised, color mode and matching A4/4×6 media attributes. Job ID and job state are polled into `PrintingProgressSheet`; the sheet shows indeterminate progress because percentage is not assumed. Cancel sends IPP Cancel-Job after the server has returned a job handle.
 
-## Track B — USB ESC/P-R test-page POC & True-Color Staggered Nozzle Alignment
+## Track B — USB ESC/P2 printing & True-Color Staggered Nozzle Alignment
 
 - App discovery reports endpoint direction/type/address and packet size. With USB permission, the app attempts a read-only open/claim/release check and requests the USB Printer Class GET_PORT_STATUS control-transfer status.
+- The validated Epson L3210 path is Classic ESC/P2 raster over USB OTG Bulk OUT endpoint `0x04`; this is based on successful physical prints, not on the USB class descriptor alone.
 - **Staggered Nozzle Bank Offsets & 2-Pass Interleave (2026-12-05)**:
   - Upgraded `Escp2RasterEncoder` with exact verified color-plane offsets from `simple_test.prn` analysis on Epson L3210:
     - Black (`color = 0`) & Cyan (`color = 2`): vertical offset = `0` rows (`y`).
     - Magenta (`color = 1`): encoder source-row delta = `-120` (`sourceY = y - 120`).
     - Yellow (`color = 4`): encoder source-row delta = `-240` (`sourceY = y - 240`).
-  - Padded the scaled 360 DPI bitmap (`2880` px width) with 240 blank white rows at the bottom and iterated the output position `y` from `0` to `originalHeight + 240` in 120-row macro-bands. The per-color source row is `y + offsetDelta`.
+  - Padded the scaled 360 DPI bitmap (`2880` px width) with 240 blank white rows at the bottom. The current calibrated Standard path begins its macro-band loop at `y = 240` and advances in 120-row bands; the per-color source row is `y + offsetDelta`.
   - Skips empty all-white color planes automatically to optimize transfer efficiency.
   - Applied Pass 1 (Even rows + `dy = 3`) and Pass 2 (Odd rows + `dy = 117`); `ESC ( $` repositions to the encoder's horizontal offset between raster planes.
   - Wired Print Document and Print Photo ("Print Now (USB)") to stream fully-aligned true-color print jobs directly over USB OTG Endpoint 0x04 with real byte progress.
@@ -71,15 +72,14 @@ Record the phone model/Android version, exact printer product/manufacturer strin
 - No assumed Gutenprint support for Epson L3215.
 - No Bluetooth SPP fallback for ordinary printers.
 
-### Native Kotlin ESC/P2 Raster Engine Calibration (2026-12-05)
+### Native Kotlin ESC/P2 Raster Engine Calibration (updated 2026-12-07)
 
-- **Protocol & Framing:** Verified native Kotlin `Escp2RasterEncoder` generating Classic ESC/P2 (`0x1B 0x69` / `ESC i`) raster streams wrapped in `REMOTE1` EJL job preamble/footer for Epson L3210 (`VID 0x04B8`, `PID 0x1188`, `Endpoint 0x04`).
-- **Resolution & Print Quality Modes (Draft, Standard, Photo):**
-  - `ESC ( U` resolution header configuration per quality mode:
-    - **STANDARD**: 360×360 DPI (`1B 28 55 05 00 04 04 04 A0 05`), uni-directional (`1B 55 01`), 2-pass interleave (`dy = 3 + dy = 117`), offset `48` (`0x30`), nozzle offsets K=0, C=0, M=120, Y=240.
-    - **DRAFT**: 180 DPI vertical spacing (`1B 28 55 05 00 04 08 04 A0 05`), bi-directional (`1B 55 00`), single-pass 60 rows (`dy = 120`), halved offsets K=0, C=0, M=60, Y=120.
-    - **PHOTO**: 360×360 DPI, uni-directional, 2-pass interleave, with a richer ink-density dithering curve (gamma boost & lower droplet thresholds).
-- **USB Bulk Transfer Resilience:**
-  - `USB_BULK_TIMEOUT_MS` increased to `30_000` ms (30 seconds).
-  - Chunk write loop includes a 500 ms retry loop (up to 30 seconds per chunk) when `bulkTransfer <= 0` to robustly handle printer maintenance/ink-charging pauses.
-- **Hardware Verification:** Full-page A4 document and 4-color alignment bar test physically printed over direct USB OTG with razor-sharp text and aligned CMYK color bars across quality modes.
+- **Hardware and evidence:** Epson L3210 (`VID 0x04B8`, `PID 0x1188`), printer interface 1, Bulk OUT endpoint `0x04`. Captured Windows `.prn` files informed the framing and raster format; generated A4 documents and CMYK alignment bars have also been physically printed over direct USB OTG.
+- **Origin calibration (`79b2663`, 2026-12-07):** The latest tested calibration adds this fixed `ESC ( c` setup command to both Draft and Standard jobs: `1B 28 63 08 00 2B 00 00 00 20 10 00 00`, and adjusts the first raster-band positions to align the printed origin (commit describes the measured origin as approximately `1.9 cm`). Keep this protocol calibration separate from user document margins. The current `ESC ( $` horizontal reset encodes `x_offset = 0`; do not document it as `0x30` / 48.
+- **Standard:** `ESC ( U` = `1B 28 55 05 00 04 04 04 A0 05`; `ESC U 01`; 360×360 DPI, two-pass weave (`dy = 3`, then `dy = 117`), source offsets K=0, C=0, M=-120, Y=-240. The bitmap is padded by 240 rows; the current band loop starts at `y = 240` and advances by 120.
+- **Draft:** `ESC ( U` = `1B 28 55 05 00 08 08 04 A0 05`; `ESC U 01`; 360 DPI horizontal / 180 DPI vertical, single-pass 60-row bands with `dy = 60`, source offsets K=0, C=0, M=-60, Y=-120. The bitmap is padded by 120 rows; the current band loop starts at `y = 120` and advances by 60. Draft is not bi-directional and its step is not `dy = 120` in the current encoder.
+- **Photo modes:** `PHOTO` currently follows Standard's raster geometry and tone path. `STANDARD_VIVID` applies the current 1.25× saturation transform; the preview UI describes Photo High as using Standard settings. Do not document an unimplemented Photo gamma/density curve as active behavior.
+- **Canvas dimensions used by the USB renderer:** A4 width `2880 px`; 4×6 width `1440 px` and height `2160 px`. Standard A4 height is `4128 px`; Draft halves that to `2064 px`. 4×6 Draft height is `1080 px`.
+- **Raster header correction (`79b2663`):** The Standard pass-2 `ESC i` row-count high byte is emitted from `pass2Rows`, not `rowBytes`.
+- **USB transfer and diagnostics:** USB chunks are 4096 bytes, `bulkTransfer` call timeout is 1000 ms, and failed writes retry every 500 ms for up to about 30 seconds per chunk. `GET_PORT_STATUS` is logged and checked around writes. A no-paper tray test still returned `0x18` throughout and all 84,344 bytes were accepted, so this generic status query is **not validated as a paper-out/jam interlock** on this Epson. “USB accepted” means host-to-printer transfer completed, not that the page physically finished printing.
+- **In-app logs:** `AppLogger` keeps the latest 200 timestamped lines in memory; the Home screen dialog can copy or clear them. This is diagnostic logging, not persistent logging.

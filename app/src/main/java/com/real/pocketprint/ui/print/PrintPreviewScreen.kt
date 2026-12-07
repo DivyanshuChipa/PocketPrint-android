@@ -4,8 +4,10 @@ import android.net.Uri
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -93,6 +96,11 @@ fun PrintPreviewScreen(
     var paperSize by rememberSaveable(source.name) {
         mutableStateOf(if (source.isPhoto) "4×6" else "A4")
     }
+    var marginPreset by rememberSaveable(source.name) { mutableStateOf("None") }
+    var marginTopMm by rememberSaveable(source.name) { mutableStateOf(0f) }
+    var marginBottomMm by rememberSaveable(source.name) { mutableStateOf(0f) }
+    var marginLeftMm by rememberSaveable(source.name) { mutableStateOf(0f) }
+    var marginRightMm by rememberSaveable(source.name) { mutableStateOf(0f) }
     var quality by rememberSaveable(source.name) { mutableStateOf(PrintQuality.STANDARD) }
     var showProgress by rememberSaveable(source.name) { mutableStateOf(false) }
     var showUsbProgress by rememberSaveable(source.name) { mutableStateOf(false) }
@@ -185,6 +193,8 @@ fun PrintPreviewScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 val aspectRatio = if (paperSize == "A4") 0.707f else 0.667f
+                val pageWidthMm = if (paperSize == "A4") 210f else 101.6f
+                val pageHeightMm = if (paperSize == "A4") 297f else 152.4f
                 Surface(
                     modifier = Modifier
                         .fillMaxHeight(0.98f)
@@ -196,12 +206,30 @@ fun PrintPreviewScreen(
                     shadowElevation = 5.dp,
                     border = BorderStroke(1.dp, Color(0xFFE0E1F4)),
                 ) {
-                    if (source.isPhoto) {
-                        PhotoPlaceholder(source)
-                    } else if (source.uri != null) {
-                        SelectedDocumentPlaceholder(source.name)
-                    } else {
-                        InvoicePlaceholder()
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val leftInset = maxWidth * (marginLeftMm / pageWidthMm)
+                        val rightInset = maxWidth * (marginRightMm / pageWidthMm)
+                        val topInset = maxHeight * (marginTopMm / pageHeightMm)
+                        val bottomInset = maxHeight * (marginBottomMm / pageHeightMm)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    start = leftInset,
+                                    top = topInset,
+                                    end = rightInset,
+                                    bottom = bottomInset,
+                                )
+                                .border(BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))),
+                        ) {
+                            if (source.isPhoto) {
+                                PhotoPlaceholder(source)
+                            } else if (source.uri != null) {
+                                SelectedDocumentPlaceholder(source.name)
+                            } else {
+                                InvoicePlaceholder()
+                            }
+                        }
                     }
                 }
             }
@@ -210,6 +238,43 @@ fun PrintPreviewScreen(
             ColorModeControl(colorMode = colorMode, onColorModeChange = { colorMode = it })
             QualityControl(selected = quality, onSelected = { quality = it })
             PaperSizeControl(selected = paperSize, onSelected = { paperSize = it })
+            MarginsControl(
+                selectedPreset = marginPreset,
+                topMm = marginTopMm,
+                bottomMm = marginBottomMm,
+                leftMm = marginLeftMm,
+                rightMm = marginRightMm,
+                selectedTransport = selectedTransport,
+                onPresetSelected = { preset ->
+                    marginPreset = preset
+                    val presetMm = when (preset) {
+                        "Narrow" -> 6f
+                        "Normal" -> 12f
+                        else -> 0f
+                    }
+                    marginTopMm = presetMm
+                    marginBottomMm = presetMm
+                    marginLeftMm = presetMm
+                    marginRightMm = presetMm
+                },
+                onCustomSelected = { marginPreset = "Custom" },
+                onMarginChange = { side, value ->
+                    marginPreset = "Custom"
+                    when (side) {
+                        "Top" -> marginTopMm = value
+                        "Bottom" -> marginBottomMm = value
+                        "Left" -> marginLeftMm = value
+                        "Right" -> marginRightMm = value
+                    }
+                },
+                onReset = {
+                    marginPreset = "None"
+                    marginTopMm = 0f
+                    marginBottomMm = 0f
+                    marginLeftMm = 0f
+                    marginRightMm = 0f
+                },
+            )
             Spacer(Modifier.height(4.dp))
         }
     }
@@ -371,6 +436,98 @@ private fun PaperSizeControl(selected: String, onSelected: (String) -> Unit) {
                         { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
                     } else null,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarginsControl(
+    selectedPreset: String,
+    topMm: Float,
+    bottomMm: Float,
+    leftMm: Float,
+    rightMm: Float,
+    selectedTransport: String,
+    onPresetSelected: (String) -> Unit,
+    onCustomSelected: () -> Unit,
+    onMarginChange: (String, Float) -> Unit,
+    onReset: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Margins", style = MaterialTheme.typography.titleSmall)
+            TextButton(onClick = onReset) { Text("Reset") }
+        }
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf("None", "Narrow", "Normal").forEach { preset ->
+                val value = when (preset) {
+                    "Narrow" -> "6 mm"
+                    "Normal" -> "12 mm"
+                    else -> "0 mm"
+                }
+                FilterChip(
+                    selected = selectedPreset == preset,
+                    onClick = { onPresetSelected(preset) },
+                    label = { Text("$preset · $value") },
+                    leadingIcon = if (selectedPreset == preset) {
+                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    } else null,
+                )
+            }
+            FilterChip(
+                selected = selectedPreset == "Custom",
+                onClick = onCustomSelected,
+                label = { Text("Custom") },
+                leadingIcon = if (selectedPreset == "Custom") {
+                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                } else null,
+            )
+        }
+        if (selectedPreset == "Custom") {
+            MarginStepper("Top", topMm, onMarginChange)
+            MarginStepper("Bottom", bottomMm, onMarginChange)
+            MarginStepper("Left", leftMm, onMarginChange)
+            MarginStepper("Right", rightMm, onMarginChange)
+        }
+        Text(
+            when (selectedTransport) {
+                "USB OTG" -> "Preview only · USB printing does not use these margins yet."
+                "Wi-Fi IPP" -> "Preview guide only · Wi-Fi printing uses separate IPP settings."
+                else -> "Preview only · printing margins are not wired yet."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun MarginStepper(
+    label: String,
+    valueMm: Float,
+    onMarginChange: (String, Float) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { onMarginChange(label, (valueMm - 1f).coerceAtLeast(0f)) }, enabled = valueMm > 0f) {
+                Icon(Icons.Rounded.Remove, contentDescription = "Decrease $label margin")
+            }
+            Text("${valueMm.toInt()} mm", style = MaterialTheme.typography.labelLarge)
+            IconButton(onClick = { onMarginChange(label, (valueMm + 1f).coerceAtMost(40f)) }, enabled = valueMm < 40f) {
+                Icon(Icons.Rounded.Add, contentDescription = "Increase $label margin")
             }
         }
     }
