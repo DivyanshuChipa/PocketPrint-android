@@ -35,6 +35,11 @@ object Escp2RasterEncoder {
         0x1B, 0x55, 0x01
     )
 
+    // ESC ( c top margin command
+    private val TOP_MARGIN_COMMAND = byteArrayOf(
+        0x1B, 0x28, 0x63, 0x08, 0x00, 0x2B.toByte(), 0x00, 0x00, 0x00, 0x20, 0x10, 0x00, 0x00
+    )
+
     private val inkChannelsStandard = listOf(
         InkChannel(0x00, 0, 0),    // Black (K, offset 0)
         InkChannel(0x02, 1, 0),    // Cyan (C, offset 0)
@@ -53,13 +58,13 @@ object Escp2RasterEncoder {
         0x0D.toByte(),
         0x1B, 0x28, 0x24, 0x04, 0x00,
         0x00, 0x00, 0x00, 0x00
-    ) // x_offset = 0 (4 mm left shift calibration)
+    ) // x_offset = 0
 
     private val HORIZONTAL_RESET_DRAFT = byteArrayOf(
         0x0D.toByte(),
         0x1B, 0x28, 0x24, 0x04, 0x00,
         0x00, 0x00, 0x00, 0x00
-    ) // x_offset = 0 (4 mm left shift calibration)
+    ) // x_offset = 0
 
     private val VERTICAL_ADVANCE_PASS1 = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x03, 0x00, 0x00, 0x00) // dy = 3
     private val VERTICAL_ADVANCE_PASS2 = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x75, 0x00, 0x00, 0x00) // dy = 117
@@ -93,7 +98,7 @@ object Escp2RasterEncoder {
         val width = bitmap.width
         val originalHeight = bitmap.height
 
-        // DRAFT PATH (180 DPI vertical, single pass 60 rows, dy = 60, halved offsets K=0, C=0, M=-60, Y=-120, x = 0, start at y = 128)
+        // DRAFT PATH (180 DPI vertical, single pass 60 rows, dy = 60, halved offsets K=0, C=0, M=-60, Y=-120, x = 0, start at y = 0)
         if (quality == PrintQuality.DRAFT) {
             require(width == TEST_BITMAP_WIDTH || width == PHOTO_BITMAP_WIDTH) { "Draft width must match A4 ($TEST_BITMAP_WIDTH) or 4x6 ($PHOTO_BITMAP_WIDTH)." }
             require(capturedTemplate.size > TEMPLATE_RASTER_OFFSET + 54) { "The captured Epson job template is incomplete." }
@@ -113,10 +118,12 @@ object Escp2RasterEncoder {
             val output = ByteArrayOutputStream()
             output.write(capturedTemplate, 0, TEMPLATE_RASTER_OFFSET)
             output.write(RESOLUTION_DRAFT)
+            output.write(TOP_MARGIN_COMMAND)
+            output.write(HORIZONTAL_RESET_DRAFT)
 
             val activeChannels = if (isColor) inkChannelsDraft else inkChannelsDraft.take(1)
 
-            for (y in 128 until originalHeight + 120 step 60) {
+            for (y in 120 until originalHeight + 120 step 60) {
                 var writtenCount = 0
                 activeChannels.forEach { channel ->
                     val channelBaseY = y + channel.offsetDelta
@@ -159,7 +166,7 @@ object Escp2RasterEncoder {
             return output.toByteArray()
         }
 
-        // STANDARD / STANDARD_VIVID / PHOTO paths (100% untouched: 360x360 DPI, 2-pass weave, M=-120, Y=-240, start at y = 255)
+        // STANDARD / STANDARD_VIVID / PHOTO paths (360x360 DPI, 2-pass weave, M=-120, Y=-240, start at y = 0)
         require(width == TEST_BITMAP_WIDTH || width == PHOTO_BITMAP_WIDTH) {
             "Width must be $TEST_BITMAP_WIDTH pixels (A4) or $PHOTO_BITMAP_WIDTH pixels (4×6) at 360 DPI."
         }
@@ -186,8 +193,10 @@ object Escp2RasterEncoder {
         val output = ByteArrayOutputStream()
         output.write(capturedTemplate, 0, TEMPLATE_RASTER_OFFSET)
         output.write(RESOLUTION_STANDARD)
+        output.write(TOP_MARGIN_COMMAND)
+        output.write(HORIZONTAL_RESET_STANDARD)
 
-        for (y in 255 until originalHeight + 240 step 120) {
+        for (y in 240 until originalHeight + 240 step 120) {
             // --- PASS 1: Even rows (0, 2, 4, ... 58) ---
             var pass1WrittenCount = 0
             (if (isColor) inkChannelsStandard else inkChannelsStandard.take(1)).forEach { channel ->
@@ -253,7 +262,7 @@ object Escp2RasterEncoder {
                     output.write(rowBytes and 0xFF)
                     output.write((rowBytes ushr 8) and 0xFF)
                     output.write(pass2Rows and 0xFF)
-                    output.write((rowBytes ushr 8) and 0xFF)
+                    output.write((pass2Rows ushr 8) and 0xFF)
                     output.write(encodeRle(raster))
                     output.write(CARRIAGE_RETURN)
                     pass2WrittenCount++
