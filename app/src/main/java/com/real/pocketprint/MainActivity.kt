@@ -171,8 +171,8 @@ class MainActivity : ComponentActivity() {
                                                     Escp2RasterEncoder.TEST_BITMAP_WIDTH
                                                 }
                                                 val targetHeight = when (options.quality) {
-                                                    PrintQuality.DRAFT -> if (options.paperSize == "4×6") Escp2RasterEncoder.PHOTO_BITMAP_HEIGHT / 2 else 2016
-                                                    else -> if (options.paperSize == "4×6") Escp2RasterEncoder.PHOTO_BITMAP_HEIGHT else 4032
+                                                    PrintQuality.DRAFT -> if (options.paperSize == "4×6") Escp2RasterEncoder.PHOTO_BITMAP_HEIGHT / 2 else 2064
+                                                    else -> if (options.paperSize == "4×6") Escp2RasterEncoder.PHOTO_BITMAP_HEIGHT else 4128
                                                 }
                                                 val template = assets.open(Escp2RasterEncoder.TEMPLATE_ASSET).use { it.readBytes() }
 

@@ -13,14 +13,7 @@ import kotlin.math.roundToInt
 enum class PrintQuality { DRAFT, STANDARD, STANDARD_VIVID, PHOTO }
 
 /**
- * Advanced encoder for multi-band full-page raster rendering at 360 DPI with staggered nozzle bank offsets and 2-pass interleave.
- *
- * - Resolution setup: 1B 28 55 05 00 04 04 04 A0 05 (360x360 DPI, 1440 base).
- * - Full A4 sizing: width = 2880 px, rowBytes = 720.
- * - Staggered nozzle offsets: Black(0) & Cyan(2) at y, Magenta(1) at y + 120, Yellow(4) at y + 240.
- * - Skips empty all-white color planes to optimize bandwidth.
- * - Pass 1 (Even rows + dy=3), Pass 2 (Odd rows + dy=117).
- * * Advanced encoder for multi-band full-page raster rendering at 360 DPI (Standard/Photo) and 180 DPI (Draft).
+ * Advanced encoder for multi-band full-page raster rendering at 360 DPI (Standard/Photo) and 180 DPI vertical / 360 DPI horizontal (Draft).
  */
 object Escp2RasterEncoder {
     const val TEMPLATE_ASSET = "simple_test.prn"
@@ -59,14 +52,14 @@ object Escp2RasterEncoder {
     private val HORIZONTAL_RESET_STANDARD = byteArrayOf(
         0x0D.toByte(),
         0x1B, 0x28, 0x24, 0x04, 0x00,
-        0x30.toByte(), 0x00, 0x00, 0x00
-    ) // x_offset = 48
+        0x00, 0x00, 0x00, 0x00
+    ) // x_offset = 0 (4 mm left shift calibration)
 
     private val HORIZONTAL_RESET_DRAFT = byteArrayOf(
         0x0D.toByte(),
         0x1B, 0x28, 0x24, 0x04, 0x00,
-        0x30.toByte(), 0x00, 0x00, 0x00
-    ) // x_offset = 48 for full horizontal width
+        0x00, 0x00, 0x00, 0x00
+    ) // x_offset = 0 (4 mm left shift calibration)
 
     private val VERTICAL_ADVANCE_PASS1 = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x03, 0x00, 0x00, 0x00) // dy = 3
     private val VERTICAL_ADVANCE_PASS2 = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x75, 0x00, 0x00, 0x00) // dy = 117
@@ -100,9 +93,9 @@ object Escp2RasterEncoder {
         val width = bitmap.width
         val originalHeight = bitmap.height
 
-        // DRAFT PATH (180 DPI vertical, single pass 60 rows, dy = 60, halved offsets K=0, C=0, M=-60, Y=-120, x = 48, full width)
+        // DRAFT PATH (180 DPI vertical, single pass 60 rows, dy = 60, halved offsets K=0, C=0, M=-60, Y=-120, x = 0, start at y = 128)
         if (quality == PrintQuality.DRAFT) {
-            require(width == TEST_BITMAP_WIDTH || width == PHOTO_BITMAP_WIDTH) { "Draft width must be $TEST_BITMAP_WIDTH or $PHOTO_BITMAP_WIDTH pixels." }
+            require(width == TEST_BITMAP_WIDTH || width == PHOTO_BITMAP_WIDTH) { "Draft width must match A4 ($TEST_BITMAP_WIDTH) or 4x6 ($PHOTO_BITMAP_WIDTH)." }
             require(capturedTemplate.size > TEMPLATE_RASTER_OFFSET + 54) { "The captured Epson job template is incomplete." }
 
             val footerStart = findLastSequence(capturedTemplate, byteArrayOf(0x0D, 0x0C, 0x1B, 0x40))
@@ -123,7 +116,7 @@ object Escp2RasterEncoder {
 
             val activeChannels = if (isColor) inkChannelsDraft else inkChannelsDraft.take(1)
 
-            for (y in 0 until originalHeight + 120 step 60) {
+            for (y in 128 until originalHeight + 120 step 60) {
                 var writtenCount = 0
                 activeChannels.forEach { channel ->
                     val channelBaseY = y + channel.offsetDelta
@@ -166,7 +159,7 @@ object Escp2RasterEncoder {
             return output.toByteArray()
         }
 
-        // STANDARD / STANDARD_VIVID / PHOTO paths (100% untouched: 360x360 DPI, 2-pass weave, M=-120, Y=-240)
+        // STANDARD / STANDARD_VIVID / PHOTO paths (100% untouched: 360x360 DPI, 2-pass weave, M=-120, Y=-240, start at y = 255)
         require(width == TEST_BITMAP_WIDTH || width == PHOTO_BITMAP_WIDTH) {
             "Width must be $TEST_BITMAP_WIDTH pixels (A4) or $PHOTO_BITMAP_WIDTH pixels (4×6) at 360 DPI."
         }
@@ -194,7 +187,7 @@ object Escp2RasterEncoder {
         output.write(capturedTemplate, 0, TEMPLATE_RASTER_OFFSET)
         output.write(RESOLUTION_STANDARD)
 
-        for (y in 0 until originalHeight + 240 step 120) {
+        for (y in 255 until originalHeight + 240 step 120) {
             // --- PASS 1: Even rows (0, 2, 4, ... 58) ---
             var pass1WrittenCount = 0
             (if (isColor) inkChannelsStandard else inkChannelsStandard.take(1)).forEach { channel ->
@@ -260,7 +253,7 @@ object Escp2RasterEncoder {
                     output.write(rowBytes and 0xFF)
                     output.write((rowBytes ushr 8) and 0xFF)
                     output.write(pass2Rows and 0xFF)
-                    output.write((pass2Rows ushr 8) and 0xFF)
+                    output.write((rowBytes ushr 8) and 0xFF)
                     output.write(encodeRle(raster))
                     output.write(CARRIAGE_RETURN)
                     pass2WrittenCount++
