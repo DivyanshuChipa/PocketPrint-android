@@ -20,6 +20,7 @@ enum class PrintQuality { DRAFT, STANDARD, STANDARD_VIVID, PHOTO }
  * - Staggered nozzle offsets: Black(0) & Cyan(2) at y, Magenta(1) at y + 120, Yellow(4) at y + 240.
  * - Skips empty all-white color planes to optimize bandwidth.
  * - Pass 1 (Even rows + dy=3), Pass 2 (Odd rows + dy=117).
+ * * Advanced encoder for multi-band full-page raster rendering at 360 DPI (Standard/Photo) and 180 DPI (Draft).
  */
 object Escp2RasterEncoder {
     const val TEMPLATE_ASSET = "simple_test.prn"
@@ -29,34 +30,47 @@ object Escp2RasterEncoder {
     const val TEST_BITMAP_HEIGHT = 60  // 60 lines per pass matching nozzle rows
     private const val TEMPLATE_RASTER_OFFSET = 65_904
 
-    // ESC ( U 360 DPI resolution setup + ESC U 1 (Uni-directional mode for razor-sharp pass alignment)
-    private val RESOLUTION_HEADER = byteArrayOf(
+    // ESC ( U 360 DPI resolution setup + ESC U 1
+    private val RESOLUTION_STANDARD = byteArrayOf(
         0x1B, 0x28, 0x55, 0x05, 0x00, 0x04, 0x04, 0x04, 0xA0.toByte(), 0x05,
         0x1B, 0x55, 0x01
     )
 
+    // ESC ( U 180 DPI draft setup: pageUnit=8, vertUnit=8, horizUnit=4, base=1440 + ESC U 1
+    private val RESOLUTION_DRAFT = byteArrayOf(
+        0x1B, 0x28, 0x55, 0x05, 0x00, 0x08, 0x08, 0x04, 0xA0.toByte(), 0x05,
+        0x1B, 0x55, 0x01
+    )
 
-    private val inkChannels = listOf(
+    private val inkChannelsStandard = listOf(
         InkChannel(0x00, 0, 0),    // Black (K, offset 0)
         InkChannel(0x02, 1, 0),    // Cyan (C, offset 0)
-        InkChannel(0x01, 2, -120), // Magenta (M, fires 120 rows later)
-        InkChannel(0x04, 3, -240), // Yellow (Y, fires 240 rows later)
+        InkChannel(0x01, 2, -120), // Magenta (M, -120)
+        InkChannel(0x04, 3, -240), // Yellow (Y, -240)
     )
-    private val HORIZONTAL_RESET = byteArrayOf(
+
+    private val inkChannelsDraft = listOf(
+        InkChannel(0x00, 0, 0),   // Black (K, offset 0)
+        InkChannel(0x02, 1, 0),   // Cyan (C, offset 0)
+        InkChannel(0x01, 2, -60), // Magenta (M, -60)
+        InkChannel(0x04, 3, -120),// Yellow (Y, -120)
+    )
+
+    private val HORIZONTAL_RESET_STANDARD = byteArrayOf(
         0x0D.toByte(),
         0x1B, 0x28, 0x24, 0x04, 0x00,
         0x30.toByte(), 0x00, 0x00, 0x00
-    ) // 0x0D + ESC ( $ 04 00 30 00 00 00 (x_offset = 48 -> exact A4 center)
+    ) // x_offset = 48
 
-    private val VERTICAL_ADVANCE_PASS1 = byteArrayOf(
-        0x1B, 0x28, 0x76, 0x04, 0x00,
-        0x03, 0x00, 0x00, 0x00
-    ) // ESC ( v 04 00 03 00 00 00 (dy = 3)
+    private val HORIZONTAL_RESET_DRAFT = byteArrayOf(
+        0x0D.toByte(),
+        0x1B, 0x28, 0x24, 0x04, 0x00,
+        0x30.toByte(), 0x00, 0x00, 0x00
+    ) // x_offset = 48 for full horizontal width
 
-    private val VERTICAL_ADVANCE_PASS2 = byteArrayOf(
-        0x1B, 0x28, 0x76, 0x04, 0x00,
-        0x75, 0x00, 0x00, 0x00
-    ) // ESC ( v 04 00 75 00 00 00 (dy = 117)
+    private val VERTICAL_ADVANCE_PASS1 = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x03, 0x00, 0x00, 0x00) // dy = 3
+    private val VERTICAL_ADVANCE_PASS2 = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x75, 0x00, 0x00, 0x00) // dy = 117
+    private val VERTICAL_ADVANCE_DRAFT = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x3C, 0x00, 0x00, 0x00) // dy = 60
 
     fun createColorBarTestBitmap(): Bitmap {
         val bitmap = Bitmap.createBitmap(TEST_BITMAP_WIDTH, TEST_BITMAP_HEIGHT * 4, Bitmap.Config.ARGB_8888)
@@ -71,7 +85,6 @@ object Escp2RasterEncoder {
         colors.forEachIndexed { index, color ->
             paint.color = color
             val x = left + index * (barWidth + gap)
-            // Draw tall color bars spanning across staggered offsets to verify true-color alignment
             canvas.drawRect(Rect(x, 20, x + barWidth, bitmap.height - 20), paint)
         }
         return bitmap
@@ -86,6 +99,74 @@ object Escp2RasterEncoder {
     ): ByteArray {
         val width = bitmap.width
         val originalHeight = bitmap.height
+
+        // DRAFT PATH (180 DPI vertical, single pass 60 rows, dy = 60, halved offsets K=0, C=0, M=-60, Y=-120, x = 48, full width)
+        if (quality == PrintQuality.DRAFT) {
+            require(width == TEST_BITMAP_WIDTH || width == PHOTO_BITMAP_WIDTH) { "Draft width must be $TEST_BITMAP_WIDTH or $PHOTO_BITMAP_WIDTH pixels." }
+            require(capturedTemplate.size > TEMPLATE_RASTER_OFFSET + 54) { "The captured Epson job template is incomplete." }
+
+            val footerStart = findLastSequence(capturedTemplate, byteArrayOf(0x0D, 0x0C, 0x1B, 0x40))
+            require(footerStart >= TEMPLATE_RASTER_OFFSET) { "The captured job template has no recognized page/job footer." }
+            val footer = capturedTemplate.copyOfRange(footerStart + 1, capturedTemplate.size)
+
+            val rowBytes = (width * BITS_PER_PIXEL + 7) / 8
+            require(rowBytes <= 0x7FFF) { "Raster row is too wide for this ESC i command." }
+
+            val paddedHeight = originalHeight + 120
+            val paddedPixels = IntArray(width * paddedHeight)
+            Arrays.fill(paddedPixels, Color.WHITE)
+            bitmap.getPixels(paddedPixels, 0, width, 0, 0, width, originalHeight)
+
+            val output = ByteArrayOutputStream()
+            output.write(capturedTemplate, 0, TEMPLATE_RASTER_OFFSET)
+            output.write(RESOLUTION_DRAFT)
+
+            val activeChannels = if (isColor) inkChannelsDraft else inkChannelsDraft.take(1)
+
+            for (y in 0 until originalHeight + 120 step 60) {
+                var writtenCount = 0
+                activeChannels.forEach { channel ->
+                    val channelBaseY = y + channel.offsetDelta
+                    val bandRows = 60
+                    val bandPixels = IntArray(width * bandRows)
+                    for (r in 0 until bandRows) {
+                        val srcRow = channelBaseY + r
+                        if (srcRow in 0 until originalHeight) {
+                            System.arraycopy(paddedPixels, srcRow * width, bandPixels, r * width, width)
+                        } else {
+                            Arrays.fill(bandPixels, r * width, (r + 1) * width, Color.WHITE)
+                        }
+                    }
+
+                    val raster = packChannelWithDithering(bandPixels, width, bandRows, rowBytes, channel.component, monochrome = !isColor)
+                    if (!isAllWhite(raster)) {
+                        if (writtenCount > 0) {
+                            output.write(HORIZONTAL_RESET_DRAFT)
+                        }
+                        output.write(0x1B)
+                        output.write(0x69)
+                        output.write(channel.commandColor)
+                        output.write(COMPRESSION_RLE)
+                        output.write(BITS_PER_PIXEL)
+                        output.write(rowBytes and 0xFF)
+                        output.write((rowBytes ushr 8) and 0xFF)
+                        output.write(bandRows and 0xFF)
+                        output.write((bandRows ushr 8) and 0xFF)
+                        output.write(encodeRle(raster))
+                        output.write(CARRIAGE_RETURN)
+                        writtenCount++
+                    }
+                }
+                if (y + 60 < originalHeight + 120) {
+                    output.write(VERTICAL_ADVANCE_DRAFT)
+                    output.write(HORIZONTAL_RESET_DRAFT)
+                }
+            }
+            output.write(footer)
+            return output.toByteArray()
+        }
+
+        // STANDARD / STANDARD_VIVID / PHOTO paths (100% untouched: 360x360 DPI, 2-pass weave, M=-120, Y=-240)
         require(width == TEST_BITMAP_WIDTH || width == PHOTO_BITMAP_WIDTH) {
             "Width must be $TEST_BITMAP_WIDTH pixels (A4) or $PHOTO_BITMAP_WIDTH pixels (4×6) at 360 DPI."
         }
@@ -98,7 +179,6 @@ object Escp2RasterEncoder {
         val rowBytes = (width * BITS_PER_PIXEL + 7) / 8
         require(rowBytes <= 0x7FFF) { "Raster row is too wide for this ESC i command." }
 
-        // Pad bitmap with 240 blank white rows at the bottom
         val paddedHeight = originalHeight + 240
         val paddedPixels = IntArray(width * paddedHeight)
         Arrays.fill(paddedPixels, Color.WHITE)
@@ -112,13 +192,12 @@ object Escp2RasterEncoder {
 
         val output = ByteArrayOutputStream()
         output.write(capturedTemplate, 0, TEMPLATE_RASTER_OFFSET)
-        output.write(RESOLUTION_HEADER)
+        output.write(RESOLUTION_STANDARD)
 
-        // Iterate y from 0 up to originalHeight + 240 so delayed M (-120) and Y (-240) finish printing
         for (y in 0 until originalHeight + 240 step 120) {
             // --- PASS 1: Even rows (0, 2, 4, ... 58) ---
             var pass1WrittenCount = 0
-            (if (isColor) inkChannels else inkChannels.take(1)).forEach { channel ->
+            (if (isColor) inkChannelsStandard else inkChannelsStandard.take(1)).forEach { channel ->
                 val channelBaseY = y + channel.offsetDelta
                 val pass1Rows = 60
                 val pass1Pixels = IntArray(width * pass1Rows)
@@ -134,7 +213,7 @@ object Escp2RasterEncoder {
                 val raster = packChannelWithDithering(pass1Pixels, width, pass1Rows, rowBytes, channel.component, monochrome = !isColor)
                 if (!isAllWhite(raster)) {
                     if (pass1WrittenCount > 0) {
-                        output.write(HORIZONTAL_RESET)
+                        output.write(HORIZONTAL_RESET_STANDARD)
                     }
                     output.write(0x1B)
                     output.write(0x69)
@@ -150,13 +229,12 @@ object Escp2RasterEncoder {
                     pass1WrittenCount++
                 }
             }
-            // Always advance Pass 1 -> Pass 2 (dy = 3) so odd rows never collapse onto even rows
             output.write(VERTICAL_ADVANCE_PASS1)
-            output.write(HORIZONTAL_RESET)
+            output.write(HORIZONTAL_RESET_STANDARD)
 
             // --- PASS 2: Odd rows (1, 3, 5, ... 59) ---
             var pass2WrittenCount = 0
-            (if (isColor) inkChannels else inkChannels.take(1)).forEach { channel ->
+            (if (isColor) inkChannelsStandard else inkChannelsStandard.take(1)).forEach { channel ->
                 val channelBaseY = y + channel.offsetDelta
                 val pass2Rows = 60
                 val pass2Pixels = IntArray(width * pass2Rows)
@@ -172,7 +250,7 @@ object Escp2RasterEncoder {
                 val raster = packChannelWithDithering(pass2Pixels, width, pass2Rows, rowBytes, channel.component, monochrome = !isColor)
                 if (!isAllWhite(raster)) {
                     if (pass2WrittenCount > 0) {
-                        output.write(HORIZONTAL_RESET)
+                        output.write(HORIZONTAL_RESET_STANDARD)
                     }
                     output.write(0x1B)
                     output.write(0x69)
@@ -189,10 +267,9 @@ object Escp2RasterEncoder {
                 }
             }
 
-            // Always advance to next 120-row macro-band (dy = 117)
             if (y + 120 < originalHeight + 240) {
                 output.write(VERTICAL_ADVANCE_PASS2)
-                output.write(HORIZONTAL_RESET)
+                output.write(HORIZONTAL_RESET_STANDARD)
             }
         }
 
@@ -202,7 +279,7 @@ object Escp2RasterEncoder {
 
     /** Builds a single-band test job using the fixed captured job envelope (backwards compatible). */
     fun encodeSingleBand(bitmap: Bitmap, capturedTemplate: ByteArray): ByteArray {
-        return encodeFullPage(bitmap, capturedTemplate)
+        return encodeFullPage(bitmap, capturedTemplate, true, PrintQuality.STANDARD)
     }
 
     private fun isAllWhite(raster: ByteArray): Boolean {

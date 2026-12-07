@@ -38,6 +38,7 @@ import com.real.pocketprint.ui.print.PrintSource
 import com.real.pocketprint.ui.print.PrintOptions
 import com.real.pocketprint.printer.PrinterDiscoveryViewModel
 import com.real.pocketprint.printer.Escp2RasterEncoder
+import com.real.pocketprint.printer.PrintQuality
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.ui.theme.PocketPrintTheme
 import kotlinx.coroutines.Dispatchers
@@ -166,10 +167,13 @@ class MainActivity : ComponentActivity() {
                                                 val copies = options.copies.coerceIn(1, 99)
                                                 val targetWidth = if (options.paperSize == "4×6") {
                                                     Escp2RasterEncoder.PHOTO_BITMAP_WIDTH
-                                                } else Escp2RasterEncoder.TEST_BITMAP_WIDTH
-                                                val targetHeight = if (options.paperSize == "4×6") {
-                                                    Escp2RasterEncoder.PHOTO_BITMAP_HEIGHT
-                                                } else 4032
+                                                } else {
+                                                    Escp2RasterEncoder.TEST_BITMAP_WIDTH
+                                                }
+                                                val targetHeight = when (options.quality) {
+                                                    PrintQuality.DRAFT -> if (options.paperSize == "4×6") Escp2RasterEncoder.PHOTO_BITMAP_HEIGHT / 2 else 2016
+                                                    else -> if (options.paperSize == "4×6") Escp2RasterEncoder.PHOTO_BITMAP_HEIGHT else 4032
+                                                }
                                                 val template = assets.open(Escp2RasterEncoder.TEMPLATE_ASSET).use { it.readBytes() }
 
                                                 for (copyIndex in 0 until copies) {
@@ -184,13 +188,15 @@ class MainActivity : ComponentActivity() {
                                                                 try {
                                                                     val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                     Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val scale = minOf(targetWidth.toFloat() / page.width, targetHeight.toFloat() / page.height)
-                                                                    val drawWidth = page.width * scale
-                                                                    val drawHeight = page.height * scale
+                                                                    val fullHeight = if (options.quality == PrintQuality.DRAFT) targetHeight * 2f else targetHeight.toFloat()
+                                                                    val scaleX = minOf(targetWidth.toFloat() / page.width, fullHeight / page.height)
+                                                                    val scaleY = if (options.quality == PrintQuality.DRAFT) scaleX * 0.5f else scaleX
+                                                                    val drawWidth = page.width * scaleX
+                                                                    val drawHeight = page.height * scaleY
                                                                     val left = (targetWidth - drawWidth) / 2f
                                                                     val top = (targetHeight - drawHeight) / 2f
-                                                                    val matrix = Matrix().apply { setScale(scale, scale); postTranslate(left, top) }
-                                                                    val clip = Rect(left.toInt(), top.toInt(), (left + drawWidth).toInt(), (top + drawHeight).toInt())
+                                                                    val matrix = Matrix().apply { setScale(scaleX, scaleY); postTranslate(left, top) }
+                                                                    val clip = Rect(left.toInt().coerceAtLeast(0), top.toInt().coerceAtLeast(0), (left + drawWidth).toInt().coerceAtMost(targetWidth), (top + drawHeight).toInt().coerceAtMost(targetHeight))
                                                                     page.render(output, clip, matrix, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                                                                     output
                                                                 } finally { page.close() }
@@ -202,9 +208,11 @@ class MainActivity : ComponentActivity() {
                                                                 try {
                                                                     val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                     val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val scale = minOf(targetWidth.toFloat() / original.width, targetHeight.toFloat() / original.height)
-                                                                    val drawWidth = original.width * scale
-                                                                    val drawHeight = original.height * scale
+                                                                    val fullHeight = if (options.quality == PrintQuality.DRAFT) targetHeight * 2f else targetHeight.toFloat()
+                                                                    val scaleX = minOf(targetWidth.toFloat() / original.width, fullHeight / original.height)
+                                                                    val scaleY = if (options.quality == PrintQuality.DRAFT) scaleX * 0.5f else scaleX
+                                                                    val drawWidth = original.width * scaleX
+                                                                    val drawHeight = original.height * scaleY
                                                                     val left = (targetWidth - drawWidth) / 2f
                                                                     val top = (targetHeight - drawHeight) / 2f
                                                                     canvas.drawBitmap(original, null, RectF(left, top, left + drawWidth, top + drawHeight), null)
@@ -216,9 +224,11 @@ class MainActivity : ComponentActivity() {
                                                                 try {
                                                                     val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                     val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val scale = minOf(targetWidth.toFloat() / bars.width, targetHeight.toFloat() / bars.height)
-                                                                    val drawWidth = bars.width * scale
-                                                                    val drawHeight = bars.height * scale
+                                                                    val fullHeight = if (options.quality == PrintQuality.DRAFT) targetHeight * 2f else targetHeight.toFloat()
+                                                                    val scaleX = minOf(targetWidth.toFloat() / bars.width, fullHeight / bars.height)
+                                                                    val scaleY = if (options.quality == PrintQuality.DRAFT) scaleX * 0.5f else scaleX
+                                                                    val drawWidth = bars.width * scaleX
+                                                                    val drawHeight = bars.height * scaleY
                                                                     val left = (targetWidth - drawWidth) / 2f
                                                                     val top = (targetHeight - drawHeight) / 2f
                                                                     canvas.drawBitmap(bars, null, RectF(left, top, left + drawWidth, top + drawHeight), null)
