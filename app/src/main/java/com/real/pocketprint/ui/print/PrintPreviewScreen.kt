@@ -77,7 +77,29 @@ data class PrintOptions(
     val isColor: Boolean,
     val paperSize: String,
     val quality: PrintQuality = PrintQuality.STANDARD,
-)
+    val marginTopMm: Float = 0f,
+    val marginBottomMm: Float = 0f,
+    val marginLeftMm: Float = 0f,
+    val marginRightMm: Float = 0f,
+) {
+    fun hasValidUsbContentArea(): Boolean {
+        val margins = listOf(marginTopMm, marginBottomMm, marginLeftMm, marginRightMm)
+        if (margins.any { !it.isFinite() || it !in 0f..50f }) return false
+
+        val widthPx = if (paperSize == "4×6") 1440f else 2880f
+        val outputHeightPx = when {
+            paperSize == "4×6" && quality == PrintQuality.DRAFT -> 1080f
+            paperSize == "4×6" -> 2160f
+            quality == PrintQuality.DRAFT -> 2064f
+            else -> 4128f
+        }
+        val virtualHeightPx = if (quality == PrintQuality.DRAFT) outputHeightPx * 2f else outputHeightPx
+        val pxPerMm = 360f / 25.4f
+        val minimumContentPx = 20f * pxPerMm
+        return widthPx - (marginLeftMm + marginRightMm) * pxPerMm >= minimumContentPx &&
+            virtualHeightPx - (marginTopMm + marginBottomMm) * pxPerMm >= minimumContentPx
+    }
+}
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -104,6 +126,16 @@ fun PrintPreviewScreen(
     var quality by rememberSaveable(source.name) { mutableStateOf(PrintQuality.STANDARD) }
     var showProgress by rememberSaveable(source.name) { mutableStateOf(false) }
     var showUsbProgress by rememberSaveable(source.name) { mutableStateOf(false) }
+    val printOptions = PrintOptions(
+        copies = copies,
+        isColor = colorMode,
+        paperSize = paperSize,
+        quality = quality,
+        marginTopMm = marginTopMm,
+        marginBottomMm = marginBottomMm,
+        marginLeftMm = marginLeftMm,
+        marginRightMm = marginRightMm,
+    )
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -121,14 +153,15 @@ fun PrintPreviewScreen(
         bottomBar = {
             Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surface) {
                 Button(
-                    enabled = (selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) || selectedTransport == "USB OTG",
+                    enabled = (selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) ||
+                        (selectedTransport == "USB OTG" && printOptions.hasValidUsbContentArea()),
                     onClick = {
                         if (selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) {
                             printJobViewModel.startPrint(source, selectedWifiPrinter, copies, paperSize, colorMode)
                             showProgress = true
                         } else if (selectedTransport == "USB OTG") {
                             showUsbProgress = true
-                            onPrintUsb(source, PrintOptions(copies, colorMode, paperSize, quality))
+                            onPrintUsb(source, printOptions)
                         }
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).height(52.dp),
@@ -245,6 +278,7 @@ fun PrintPreviewScreen(
                 leftMm = marginLeftMm,
                 rightMm = marginRightMm,
                 selectedTransport = selectedTransport,
+                hasValidContentArea = printOptions.hasValidUsbContentArea(),
                 onPresetSelected = { preset ->
                     marginPreset = preset
                     val presetMm = when (preset) {
@@ -449,6 +483,7 @@ private fun MarginsControl(
     leftMm: Float,
     rightMm: Float,
     selectedTransport: String,
+    hasValidContentArea: Boolean,
     onPresetSelected: (String) -> Unit,
     onCustomSelected: () -> Unit,
     onMarginChange: (String, Float) -> Unit,
@@ -497,11 +532,18 @@ private fun MarginsControl(
             MarginStepper("Left", leftMm, onMarginChange)
             MarginStepper("Right", rightMm, onMarginChange)
         }
+        if (selectedTransport == "USB OTG" && !hasValidContentArea) {
+            Text(
+                "Margins must leave at least 20 mm of printable content in both directions.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         Text(
             when (selectedTransport) {
-                "USB OTG" -> "Preview only · USB printing does not use these margins yet."
+                "USB OTG" -> "USB printing applies these extra content margins; printer calibration stays unchanged."
                 "Wi-Fi IPP" -> "Preview guide only · Wi-Fi printing uses separate IPP settings."
-                else -> "Preview only · printing margins are not wired yet."
+                else -> "Preview guide only · Bluetooth printing is not available yet."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -48,6 +48,38 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private fun fitUsbContentRect(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    targetWidth: Int,
+    targetHeight: Int,
+    options: PrintOptions,
+): RectF {
+    val isDraft = options.quality == PrintQuality.DRAFT
+    val virtualHeight = if (isDraft) targetHeight * 2f else targetHeight.toFloat()
+    val pixelsPerMm = 360f / 25.4f
+    val safeLeft = options.marginLeftMm * pixelsPerMm
+    val safeTop = options.marginTopMm * pixelsPerMm
+    val safeRight = targetWidth - options.marginRightMm * pixelsPerMm
+    val safeBottom = virtualHeight - options.marginBottomMm * pixelsPerMm
+    val safeWidth = safeRight - safeLeft
+    val safeHeight = safeBottom - safeTop
+    require(safeWidth > 0f && safeHeight > 0f) { "Margins leave no printable content area." }
+
+    val scale = minOf(safeWidth / sourceWidth, safeHeight / sourceHeight)
+    val contentWidth = sourceWidth * scale
+    val contentHeight = sourceHeight * scale
+    val virtualLeft = safeLeft + (safeWidth - contentWidth) / 2f
+    val virtualTop = safeTop + (safeHeight - contentHeight) / 2f
+    val outputVerticalScale = if (isDraft) 0.5f else 1f
+    return RectF(
+        virtualLeft,
+        virtualTop * outputVerticalScale,
+        virtualLeft + contentWidth,
+        (virtualTop + contentHeight) * outputVerticalScale,
+    )
+}
+
 class MainActivity : ComponentActivity() {
     private val printerDiscoveryViewModel: PrinterDiscoveryViewModel by viewModels()
     private var usbPrintJob: Job? = null
@@ -149,6 +181,9 @@ class MainActivity : ComponentActivity() {
                                     discoveryViewModel.cancelUsbTestCapture()
                                 },
                                 onPrintUsb = { printSource, options ->
+                                    if (!options.hasValidUsbContentArea()) {
+                                        discoveryViewModel.failUsbPrint("Margins must leave at least 20 mm of printable content in both directions.")
+                                    } else {
                                     val deviceId = discoveryState.usbDevices.firstOrNull()?.deviceId
                                     if (deviceId != null) {
                                         discoveryViewModel.beginUsbPrint("Preparing ${options.copies} ${if (options.copies == 1) "copy" else "copies"}…")
@@ -188,15 +223,16 @@ class MainActivity : ComponentActivity() {
                                                                 try {
                                                                     val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                     Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val fullHeight = if (options.quality == PrintQuality.DRAFT) targetHeight * 2f else targetHeight.toFloat()
-                                                                    val scaleX = minOf(targetWidth.toFloat() / page.width, fullHeight / page.height)
+                                                                    val fitted = fitUsbContentRect(page.width, page.height, targetWidth, targetHeight, options)
+                                                                    val scaleX = fitted.width() / page.width
                                                                     val scaleY = if (options.quality == PrintQuality.DRAFT) scaleX * 0.5f else scaleX
-                                                                    val drawWidth = page.width * scaleX
-                                                                    val drawHeight = page.height * scaleY
-                                                                    val left = (targetWidth - drawWidth) / 2f
-                                                                    val top = (targetHeight - drawHeight) / 2f
-                                                                    val matrix = Matrix().apply { setScale(scaleX, scaleY); postTranslate(left, top) }
-                                                                    val clip = Rect(left.toInt().coerceAtLeast(0), top.toInt().coerceAtLeast(0), (left + drawWidth).toInt().coerceAtMost(targetWidth), (top + drawHeight).toInt().coerceAtMost(targetHeight))
+                                                                    val matrix = Matrix().apply { setScale(scaleX, scaleY); postTranslate(fitted.left, fitted.top) }
+                                                                    val clip = Rect(
+                                                                        fitted.left.toInt().coerceAtLeast(0),
+                                                                        fitted.top.toInt().coerceAtLeast(0),
+                                                                        fitted.right.toInt().coerceAtMost(targetWidth),
+                                                                        fitted.bottom.toInt().coerceAtMost(targetHeight),
+                                                                    )
                                                                     page.render(output, clip, matrix, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                                                                     output
                                                                 } finally { page.close() }
@@ -208,14 +244,8 @@ class MainActivity : ComponentActivity() {
                                                                 try {
                                                                     val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                     val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val fullHeight = if (options.quality == PrintQuality.DRAFT) targetHeight * 2f else targetHeight.toFloat()
-                                                                    val scaleX = minOf(targetWidth.toFloat() / original.width, fullHeight / original.height)
-                                                                    val scaleY = if (options.quality == PrintQuality.DRAFT) scaleX * 0.5f else scaleX
-                                                                    val drawWidth = original.width * scaleX
-                                                                    val drawHeight = original.height * scaleY
-                                                                    val left = (targetWidth - drawWidth) / 2f
-                                                                    val top = (targetHeight - drawHeight) / 2f
-                                                                    canvas.drawBitmap(original, null, RectF(left, top, left + drawWidth, top + drawHeight), null)
+                                                                    val fitted = fitUsbContentRect(original.width, original.height, targetWidth, targetHeight, options)
+                                                                    canvas.drawBitmap(original, null, fitted, null)
                                                                     output
                                                                 } finally { original.recycle() }
                                                             }
@@ -224,14 +254,8 @@ class MainActivity : ComponentActivity() {
                                                                 try {
                                                                     val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                     val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val fullHeight = if (options.quality == PrintQuality.DRAFT) targetHeight * 2f else targetHeight.toFloat()
-                                                                    val scaleX = minOf(targetWidth.toFloat() / bars.width, fullHeight / bars.height)
-                                                                    val scaleY = if (options.quality == PrintQuality.DRAFT) scaleX * 0.5f else scaleX
-                                                                    val drawWidth = bars.width * scaleX
-                                                                    val drawHeight = bars.height * scaleY
-                                                                    val left = (targetWidth - drawWidth) / 2f
-                                                                    val top = (targetHeight - drawHeight) / 2f
-                                                                    canvas.drawBitmap(bars, null, RectF(left, top, left + drawWidth, top + drawHeight), null)
+                                                                    val fitted = fitUsbContentRect(bars.width, bars.height, targetWidth, targetHeight, options)
+                                                                    canvas.drawBitmap(bars, null, fitted, null)
                                                                     output
                                                                 } finally { bars.recycle() }
                                                             }
@@ -256,6 +280,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     } else {
                                         discoveryViewModel.failUsbPrint("No USB printer is connected. Connect the Epson over OTG and retry.")
+                                    }
                                     }
                                 },
                                 onBack = { navController.popBackStack() },
