@@ -355,6 +355,7 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
                 claimed = printerInterface
                 var sent = 0L
                 var attempts = 0
+                var chunkIndex = 0
                 while (sent < totalBytes) {
                     coroutineContext.ensureActive()
                     val offset = sent.toInt()
@@ -363,24 +364,25 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
                     val chunkStart = System.currentTimeMillis()
                     while (written <= 0) {
                         coroutineContext.ensureActive()
-                        checkPrinterPortStatus(connection!!, printerInterface.id)
-                        AppLogger.log("USB", "Writing chunk offset $offset, length $requestLength (attempt ${attempts + 1})...")
+                        if (chunkIndex % 16 == 0 || attempts > 0) {
+                            checkPrinterPortStatus(connection!!, printerInterface.id)
+                        }
                         written = connection!!.bulkTransfer(outEndpoint, payload, offset, requestLength, USB_BULK_TIMEOUT_MS)
-                        checkPrinterPortStatus(connection!!, printerInterface.id)
                         if (written > 0) {
-                            AppLogger.log("USB", "Chunk written: $written bytes (sent $sent/$totalBytes).")
                             attempts = 0
                             break
                         }
                         attempts++
-                        AppLogger.log("USB", "bulkTransfer returned $written (retry attempt $attempts)...")
-                        if (System.currentTimeMillis() - chunkStart > 30_000) {
+                        checkPrinterPortStatus(connection!!, printerInterface.id)
+                        AppLogger.log("USB", "Printer buffer busy at $sent/$totalBytes bytes (retry $attempts)...")
+                        if (System.currentTimeMillis() - chunkStart > 90_000L) {
                             AppLogger.log("USB", "USB write timed out after $sent of $totalBytes bytes (printer paused/charging).")
                             error("USB write timed out after $sent of $totalBytes bytes (printer paused/charging).")
                         }
-                        kotlinx.coroutines.delay(500)
+                        kotlinx.coroutines.delay(150)
                     }
                     sent += written
+                    chunkIndex++
                     withContext(Dispatchers.Main) {
                         _uiState.value = _uiState.value.copy(usbTransferSentBytes = sent)
                     }
@@ -692,7 +694,7 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         private const val CAPTURE_VENDOR_ID = 0x04B8
         private const val CAPTURE_PRODUCT_ID = 0x1188
         private const val TEST_CAPTURE_ASSET = "l3215_test.prn"
-        private const val USB_WRITE_CHUNK_SIZE = 4096
-        private const val USB_BULK_TIMEOUT_MS = 1000
+        private const val USB_WRITE_CHUNK_SIZE = 16384
+        private const val USB_BULK_TIMEOUT_MS = 5000
     }
 }

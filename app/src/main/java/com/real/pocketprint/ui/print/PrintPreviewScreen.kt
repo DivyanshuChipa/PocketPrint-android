@@ -86,10 +86,16 @@ data class PrintOptions(
         val margins = listOf(marginTopMm, marginBottomMm, marginLeftMm, marginRightMm)
         if (margins.any { !it.isFinite() || it !in 0f..50f }) return false
 
-        val widthPx = if (paperSize == "4×6") 1440f else 2880f
+        val widthPx = when (paperSize) {
+            "4×6" -> 1440f
+            "A5" -> 2004f
+            else -> 2880f
+        }
         val outputHeightPx = when {
             paperSize == "4×6" && quality == PrintQuality.DRAFT -> 1080f
             paperSize == "4×6" -> 2160f
+            paperSize == "A5" && quality == PrintQuality.DRAFT -> 1440f
+            paperSize == "A5" -> 2880f
             quality == PrintQuality.DRAFT -> 2064f
             else -> 4128f
         }
@@ -225,9 +231,21 @@ fun PrintPreviewScreen(
                 modifier = Modifier.fillMaxWidth().height(300.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                val aspectRatio = if (paperSize == "A4") 0.707f else 0.667f
-                val pageWidthMm = if (paperSize == "A4") 210f else 101.6f
-                val pageHeightMm = if (paperSize == "A4") 297f else 152.4f
+                val aspectRatio = when (paperSize) {
+                    "A4" -> 210f / 297f
+                    "A5" -> 148f / 210f
+                    else -> 101.6f / 152.4f
+                }
+                val pageWidthMm = when (paperSize) {
+                    "A4" -> 210f
+                    "A5" -> 148f
+                    else -> 101.6f
+                }
+                val pageHeightMm = when (paperSize) {
+                    "A4" -> 297f
+                    "A5" -> 210f
+                    else -> 152.4f
+                }
                 Surface(
                     modifier = Modifier
                         .fillMaxHeight(0.98f)
@@ -461,7 +479,7 @@ private fun PaperSizeControl(selected: String, onSelected: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Paper Size", style = MaterialTheme.typography.titleSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("A4", "4×6").forEach { size ->
+            listOf("A4", "A5", "4×6").forEach { size ->
                 FilterChip(
                     selected = selected == size,
                     onClick = { onSelected(size) },
