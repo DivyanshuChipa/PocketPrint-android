@@ -10,7 +10,7 @@ import java.io.ByteArrayOutputStream
 import java.util.Arrays
 import kotlin.math.roundToInt
 
-enum class PrintQuality { DRAFT, STANDARD, STANDARD_VIVID, PHOTO }
+enum class PrintQuality { DRAFT, STANDARD, STANDARD_VIVID, PHOTO, PHOTO_ULTRA }
 
 /**
  * Advanced encoder for multi-band full-page raster rendering at 360 DPI (Standard/Photo) and 180 DPI vertical / 360 DPI horizontal (Draft).
@@ -34,6 +34,12 @@ object Escp2RasterEncoder {
     // ESC ( U 180 DPI draft setup: pageUnit=8, vertUnit=8, horizUnit=4, base=1440 + ESC U 1
     private val RESOLUTION_DRAFT = byteArrayOf(
         0x1B, 0x28, 0x55, 0x05, 0x00, 0x08, 0x08, 0x04, 0xA0.toByte(), 0x05,
+        0x1B, 0x55, 0x01
+    )
+
+    // ESC ( U 720x720 DPI photo ultra setup: pageUnit=2, vertUnit=2, horizUnit=2, base=1440 + ESC U 1
+    private val RESOLUTION_PHOTO_ULTRA = byteArrayOf(
+        0x1B, 0x28, 0x55, 0x05, 0x00, 0x02, 0x02, 0x02, 0xA0.toByte(), 0x05,
         0x1B, 0x55, 0x01
     )
 
@@ -62,15 +68,14 @@ object Escp2RasterEncoder {
         return header
     }
 
-    private fun buildPaperSetupCommands(width: Int, isDraft: Boolean): ByteArray {
+    private fun buildPaperSetupCommands(width: Int, isDraft: Boolean, isPhotoUltra: Boolean = false): ByteArray {
         val profile = PaperProfiles.fromRasterWidth(width)
         val paperW360 = profile.pageWidthAt360Dpi
         val paperH360 = profile.pageHeightAt360Dpi
-        val scale = if (isDraft) 2 else 1
-        val w = paperW360 / scale
-        val h = paperH360 / scale
-        val topMargin = profile.topMarginUnits / scale
-        val bottomMargin = h + (profile.bottomMarginExtraAt360Dpi / scale)
+        val w = if (isDraft) paperW360 / 2 else if (isPhotoUltra) paperW360 * 2 else paperW360
+        val h = if (isDraft) paperH360 / 2 else if (isPhotoUltra) paperH360 * 2 else paperH360
+        val topMargin = if (isDraft) profile.topMarginUnits / 2 else if (isPhotoUltra) profile.topMarginUnits * 2 else profile.topMarginUnits
+        val bottomMargin = h + (if (isDraft) profile.bottomMarginExtraAt360Dpi / 2 else if (isPhotoUltra) profile.bottomMarginExtraAt360Dpi * 2 else profile.bottomMarginExtraAt360Dpi)
 
         val out = ByteArrayOutputStream(34)
         out.write(byteArrayOf(0x1B, 0x28, 0x43, 0x04, 0x00))
@@ -84,8 +89,8 @@ object Escp2RasterEncoder {
         return out.toByteArray()
     }
 
-    private fun horizontalResetFor(width: Int): ByteArray {
-        val xOffset = PaperProfiles.fromRasterWidth(width).horizontalResetUnits
+    private fun horizontalResetFor(width: Int, multiplier: Int = 1): ByteArray {
+        val xOffset = PaperProfiles.fromRasterWidth(width).horizontalResetUnits * multiplier
         return byteArrayOf(
             0x0D.toByte(),
             0x1B, 0x28, 0x24, 0x04, 0x00,
@@ -109,9 +114,17 @@ object Escp2RasterEncoder {
         InkChannel(0x04, 3, -120),// Yellow (Y, -120)
     )
 
+    private val inkChannelsPhotoUltra = listOf(
+        InkChannel(0x02, 1, 0),    // Cyan (C, offset 0)
+        InkChannel(0x01, 2, -230), // Magenta (M, -230 at 720 DPI from a6_glossy.prn)
+        InkChannel(0x04, 3, -459), // Yellow (Y, -459 at 720 DPI from a6_glossy.prn)
+    )
+
     private val VERTICAL_ADVANCE_PASS1 = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x03, 0x00, 0x00, 0x00) // dy = 3
     private val VERTICAL_ADVANCE_PASS2 = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x75, 0x00, 0x00, 0x00) // dy = 117
     private val VERTICAL_ADVANCE_DRAFT = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x3C, 0x00, 0x00, 0x00) // dy = 60
+    private val VERTICAL_ADVANCE_PHOTO_26 = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x1A, 0x00, 0x00, 0x00) // dy = 26
+    private val VERTICAL_ADVANCE_PHOTO_25 = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00, 0x19, 0x00, 0x00, 0x00) // dy = 25
 
     fun createColorBarTestBitmap(): Bitmap {
         val bitmap = Bitmap.createBitmap(TEST_BITMAP_WIDTH, TEST_BITMAP_HEIGHT * 4, Bitmap.Config.ARGB_8888)
@@ -208,6 +221,94 @@ object Escp2RasterEncoder {
                     output.write(VERTICAL_ADVANCE_DRAFT)
                     output.write(hReset)
                 }
+            }
+            output.write(footer)
+            return output.toByteArray()
+        }
+
+        if (quality == PrintQuality.PHOTO_ULTRA) {
+            require(width in supportedRasterWidths) {
+                "Bitmap width must match a supported A4, A5, or A6 paper profile at 360 DPI."
+            }
+            require(capturedTemplate.size > TEMPLATE_RASTER_OFFSET + 54) { "The captured Epson job template is incomplete." }
+            val footerStart = findLastSequence(capturedTemplate, byteArrayOf(0x0D, 0x0C, 0x1B, 0x40))
+            require(footerStart >= TEMPLATE_RASTER_OFFSET) { "The captured job template has no recognized page/job footer." }
+            val footer = capturedTemplate.copyOfRange(footerStart + 1, capturedTemplate.size)
+
+            val photoWidth = width * 2
+            val photoHeight = originalHeight * 2
+            val scaledBitmap = Bitmap.createScaledBitmap(bitmap, photoWidth, photoHeight, true)
+            val rowBytes = (photoWidth * BITS_PER_PIXEL + 7) / 8
+            require(rowBytes <= 0x7FFF) { "Raster row is too wide for this ESC i command." }
+
+            val paddedHeight = photoHeight + 480
+            val paddedPixels = IntArray(photoWidth * paddedHeight)
+            Arrays.fill(paddedPixels, Color.WHITE)
+            scaledBitmap.getPixels(paddedPixels, 0, photoWidth, 0, 0, photoWidth, photoHeight)
+            if (scaledBitmap !== bitmap) scaledBitmap.recycle()
+
+            val hReset = horizontalResetFor(width, multiplier = 2)
+            val output = ByteArrayOutputStream()
+            output.write(prepareTemplateHeader(capturedTemplate, width))
+            output.write(RESOLUTION_PHOTO_ULTRA)
+            output.write(buildPaperSetupCommands(width, isDraft = false, isPhotoUltra = true))
+            output.write(byteArrayOf(0x1B, 0x28, 0x6D, 0x01, 0x00, 0x52)) // ESC ( m: Photo Glossy Media
+            output.write(byteArrayOf(0x1B, 0x28, 0x65, 0x02, 0x00, 0x00, 0x12)) // ESC ( e: Photo Droplets
+            output.write(hReset)
+
+            val activeChannels = if (isColor) inkChannelsPhotoUltra else inkChannelsStandard.take(1)
+            val bandRows = 59
+            var y = 0
+            var stepToggle = false
+            while (y < photoHeight) {
+                var writtenCount = 0
+                activeChannels.forEach { channel ->
+                    val channelBaseY = y + channel.offsetDelta
+                    val bandPixels = IntArray(photoWidth * bandRows)
+                    for (r in 0 until bandRows) {
+                        val srcRow = channelBaseY + (r * 4) // 1/180 in nozzle pitch = 4 rows at 720 DPI
+                        if (srcRow in 0 until photoHeight) {
+                            System.arraycopy(paddedPixels, srcRow * photoWidth, bandPixels, r * photoWidth, photoWidth)
+                        } else {
+                            Arrays.fill(bandPixels, r * photoWidth, (r + 1) * photoWidth, Color.WHITE)
+                        }
+                    }
+
+                    val raster = packChannelWithDithering(
+                        bandPixels,
+                        photoWidth,
+                        bandRows,
+                        rowBytes,
+                        channel.component,
+                        monochrome = !isColor,
+                        usePureCmy = isColor,
+                        densityScale = 0.55f,
+                    )
+                    if (!isAllWhite(raster)) {
+                        if (writtenCount > 0) {
+                            output.write(hReset)
+                        }
+                        output.write(0x1B)
+                        output.write(0x69)
+                        output.write(channel.commandColor)
+                        output.write(COMPRESSION_RLE)
+                        output.write(BITS_PER_PIXEL)
+                        output.write(rowBytes and 0xFF)
+                        output.write((rowBytes ushr 8) and 0xFF)
+                        output.write(bandRows and 0xFF)
+                        output.write((bandRows ushr 8) and 0xFF)
+                        output.write(encodeRle(raster))
+                        output.write(CARRIAGE_RETURN)
+                        writtenCount++
+                    }
+                }
+                val step = if (stepToggle) 25 else 26
+                if (y + step < photoHeight + 480) {
+                    output.write(if (stepToggle) VERTICAL_ADVANCE_PHOTO_25 else VERTICAL_ADVANCE_PHOTO_26)
+                    output.write(hReset)
+                }
+                y += step
+                stepToggle = !stepToggle
             }
             output.write(footer)
             return output.toByteArray()
@@ -371,15 +472,27 @@ object Escp2RasterEncoder {
         rowBytes: Int,
         component: Int,
         monochrome: Boolean,
+        usePureCmy: Boolean = false,
+        densityScale: Float = 1f,
     ): ByteArray {
         val buffer = FloatArray(width * height)
         for (i in pixels.indices) {
             val color = pixels[i]
-            buffer[i] = if (monochrome) {
-                val luminance = 0.299f * Color.red(color) + 0.587f * Color.green(color) + 0.114f * Color.blue(color)
-                (255f - luminance).coerceIn(0f, 255f)
-            } else {
-                cmykCoverage(color, component).toFloat()
+            buffer[i] = when {
+                monochrome -> {
+                    val luminance = 0.299f * Color.red(color) + 0.587f * Color.green(color) + 0.114f * Color.blue(color)
+                    ((255f - luminance) * densityScale).coerceIn(0f, 255f)
+                }
+                usePureCmy -> {
+                    val raw = when (component) {
+                        1 -> 255 - Color.red(color)
+                        2 -> 255 - Color.green(color)
+                        3 -> 255 - Color.blue(color)
+                        else -> 0
+                    }
+                    (raw * densityScale).coerceIn(0f, 255f)
+                }
+                else -> (cmykCoverage(color, component) * densityScale).coerceIn(0f, 255f)
             }
         }
 

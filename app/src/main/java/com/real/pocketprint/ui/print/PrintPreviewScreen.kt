@@ -625,6 +625,7 @@ private fun QualityControl(selected: PrintQuality, onSelected: (PrintQuality) ->
                     PrintQuality.STANDARD -> "Standard"
                     PrintQuality.STANDARD_VIVID -> "Standard Vivid"
                     PrintQuality.PHOTO -> "Photo High"
+                    PrintQuality.PHOTO_ULTRA -> "Photo Ultra"
                 }
                 FilterChip(
                     selected = selected == quality,
