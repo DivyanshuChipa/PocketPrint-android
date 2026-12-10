@@ -65,6 +65,7 @@ import kotlinx.coroutines.withContext
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.printer.PrinterDiscoveryUiState
 import com.real.pocketprint.printer.PrintQuality
+import com.real.pocketprint.printer.PaperProfiles
 
 data class PrintSource(
     val name: String,
@@ -86,18 +87,12 @@ data class PrintOptions(
         val margins = listOf(marginTopMm, marginBottomMm, marginLeftMm, marginRightMm)
         if (margins.any { !it.isFinite() || it !in 0f..50f }) return false
 
-        val widthPx = when (paperSize) {
-            "4×6" -> 1440f
-            "A5" -> 2004f
-            else -> 2880f
-        }
-        val outputHeightPx = when {
-            paperSize == "4×6" && quality == PrintQuality.DRAFT -> 1080f
-            paperSize == "4×6" -> 2160f
-            paperSize == "A5" && quality == PrintQuality.DRAFT -> 1440f
-            paperSize == "A5" -> 2880f
-            quality == PrintQuality.DRAFT -> 2064f
-            else -> 4128f
+        val profile = PaperProfiles.fromLabel(paperSize)
+        val widthPx = profile.rasterWidthPx.toFloat()
+        val outputHeightPx = if (quality == PrintQuality.DRAFT) {
+            profile.draftRasterHeightPx.toFloat()
+        } else {
+            profile.standardRasterHeightPx.toFloat()
         }
         val virtualHeightPx = if (quality == PrintQuality.DRAFT) outputHeightPx * 2f else outputHeightPx
         val pxPerMm = 360f / 25.4f
@@ -122,7 +117,7 @@ fun PrintPreviewScreen(
     var copies by rememberSaveable(source.name) { mutableIntStateOf(1) }
     var colorMode by rememberSaveable(source.name) { mutableStateOf(true) }
     var paperSize by rememberSaveable(source.name) {
-        mutableStateOf(if (source.isPhoto) "4×6" else "A4")
+        mutableStateOf(if (source.isPhoto) "A6" else "A4")
     }
     var marginPreset by rememberSaveable(source.name) { mutableStateOf("None") }
     var marginTopMm by rememberSaveable(source.name) { mutableStateOf(0f) }
@@ -231,21 +226,10 @@ fun PrintPreviewScreen(
                 modifier = Modifier.fillMaxWidth().height(300.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                val aspectRatio = when (paperSize) {
-                    "A4" -> 210f / 297f
-                    "A5" -> 148f / 210f
-                    else -> 101.6f / 152.4f
-                }
-                val pageWidthMm = when (paperSize) {
-                    "A4" -> 210f
-                    "A5" -> 148f
-                    else -> 101.6f
-                }
-                val pageHeightMm = when (paperSize) {
-                    "A4" -> 297f
-                    "A5" -> 210f
-                    else -> 152.4f
-                }
+                val paperProfile = PaperProfiles.fromLabel(paperSize)
+                val aspectRatio = paperProfile.paperWidthMm / paperProfile.paperHeightMm
+                val pageWidthMm = paperProfile.paperWidthMm
+                val pageHeightMm = paperProfile.paperHeightMm
                 Surface(
                     modifier = Modifier
                         .fillMaxHeight(0.98f)
@@ -289,6 +273,13 @@ fun PrintPreviewScreen(
             ColorModeControl(colorMode = colorMode, onColorModeChange = { colorMode = it })
             QualityControl(selected = quality, onSelected = { quality = it })
             PaperSizeControl(selected = paperSize, onSelected = { paperSize = it })
+            if (!PaperProfiles.fromLabel(paperSize).hardwareValidated) {
+                Text(
+                    "A6 USB alignment is an initial profile; verify with a test print.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             MarginsControl(
                 selectedPreset = marginPreset,
                 topMm = marginTopMm,
@@ -479,7 +470,8 @@ private fun PaperSizeControl(selected: String, onSelected: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Paper Size", style = MaterialTheme.typography.titleSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("A4", "A5", "4×6").forEach { size ->
+            PaperProfiles.all.forEach { profile ->
+                val size = profile.label
                 FilterChip(
                     selected = selected == size,
                     onClick = { onSelected(size) },

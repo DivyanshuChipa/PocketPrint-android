@@ -17,12 +17,11 @@ enum class PrintQuality { DRAFT, STANDARD, STANDARD_VIVID, PHOTO }
  */
 object Escp2RasterEncoder {
     const val TEMPLATE_ASSET = "simple_test.prn"
-    const val TEST_BITMAP_WIDTH = 2880 // 8 inches printable width at 360 DPI
-    const val PHOTO_BITMAP_WIDTH = 1440 // 4 inches at 360 DPI
-    const val PHOTO_BITMAP_HEIGHT = 2160 // 6 inches at 360 DPI
-    const val A5_BITMAP_WIDTH = 2004 // ~141.4 mm printable width on 148 mm A5, divisible by 4 for clean 501-byte rows
-    const val A5_BITMAP_HEIGHT = 2880 // ~203.2 mm printable height on 210 mm A5, exact multiple of 120 band height
-    // 2004 × 2880 is chosen because it maintains the calibrated printable-border ratio matching A4's 2880 × 4128, provides byte-aligned width, and has a band-multiple height (not yet hardware-verified on physical A5 paper).
+    const val TEST_BITMAP_WIDTH = PaperProfiles.A4_RASTER_WIDTH
+    const val A5_BITMAP_WIDTH = PaperProfiles.A5_RASTER_WIDTH
+    const val A5_BITMAP_HEIGHT = PaperProfiles.A5_STANDARD_HEIGHT
+    const val A6_BITMAP_WIDTH = PaperProfiles.A6_RASTER_WIDTH
+    const val A6_BITMAP_HEIGHT = PaperProfiles.A6_STANDARD_HEIGHT
     const val TEST_BITMAP_HEIGHT = 60  // 60 lines per pass matching nozzle rows
     private const val TEMPLATE_RASTER_OFFSET = 65_904
 
@@ -45,17 +44,33 @@ object Escp2RasterEncoder {
         ((value ushr 24) and 0xFF).toByte(),
     )
 
-    private fun buildPaperSetupCommands(width: Int, isDraft: Boolean): ByteArray {
-        val (paperW360, paperH360) = when (width) {
-            A5_BITMAP_WIDTH -> 2104 to 2976    // 148.0 x 210.0 mm
-            PHOTO_BITMAP_WIDTH -> 1440 to 2160 // 4.0 x 6.0 in
-            else -> 2976 to 4196               // A4: 210.0 x 296.1 mm
+    private fun prepareTemplateHeader(capturedTemplate: ByteArray, width: Int): ByteArray {
+        val header = capturedTemplate.copyOfRange(0, TEMPLATE_RASTER_OFFSET)
+        if (width == TEST_BITMAP_WIDTH) return header
+
+        val sig = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00)
+        val pos = findLastSequence(header, sig)
+        if (pos >= 0 && pos + 9 <= header.size) {
+            val currentDy = (header[pos + 5].toInt() and 0xFF) or
+                ((header[pos + 6].toInt() and 0xFF) shl 8) or
+                ((header[pos + 7].toInt() and 0xFF) shl 16) or
+                ((header[pos + 8].toInt() and 0xFF) shl 24)
+            val newDy = (currentDy - 198).coerceAtLeast(24)
+            val patched = le32(newDy)
+            System.arraycopy(patched, 0, header, pos + 5, 4)
         }
+        return header
+    }
+
+    private fun buildPaperSetupCommands(width: Int, isDraft: Boolean): ByteArray {
+        val profile = PaperProfiles.fromRasterWidth(width)
+        val paperW360 = profile.pageWidthAt360Dpi
+        val paperH360 = profile.pageHeightAt360Dpi
         val scale = if (isDraft) 2 else 1
         val w = paperW360 / scale
         val h = paperH360 / scale
-        val topMargin = 0x2B                 // Exact calibrated 1.9 cm baseline (same as TOP_MARGIN_COMMAND)
-        val bottomMargin = h + (198 / scale)
+        val topMargin = profile.topMarginUnits / scale
+        val bottomMargin = h + (profile.bottomMarginExtraAt360Dpi / scale)
 
         val out = ByteArrayOutputStream(34)
         out.write(byteArrayOf(0x1B, 0x28, 0x43, 0x04, 0x00))
@@ -70,11 +85,7 @@ object Escp2RasterEncoder {
     }
 
     private fun horizontalResetFor(width: Int): ByteArray {
-        val xOffset = when (width) {
-            A5_BITMAP_WIDTH -> 448
-            PHOTO_BITMAP_WIDTH -> 768
-            else -> 0
-        }
+        val xOffset = PaperProfiles.fromRasterWidth(width).horizontalResetUnits
         return byteArrayOf(
             0x0D.toByte(),
             0x1B, 0x28, 0x24, 0x04, 0x00,
@@ -130,11 +141,11 @@ object Escp2RasterEncoder {
         val width = bitmap.width
         val originalHeight = bitmap.height
 
-        // DRAFT PATH (180 DPI vertical, single pass 60 rows, dy = 60, halved offsets K=0, C=0, M=-60, Y=-120, x = 0, start at y = 0)
+        // DRAFT PATH (180 DPI vertical, single pass 60 rows, dy = 60, halved offsets; horizontal reset is profile-specific).
         if (quality == PrintQuality.DRAFT) {
-            require(width == TEST_BITMAP_WIDTH || width == PHOTO_BITMAP_WIDTH || width == A5_BITMAP_WIDTH)
+            require(width in supportedRasterWidths)
             {
-                "Draft width must match A4 ($TEST_BITMAP_WIDTH), A5 ($A5_BITMAP_WIDTH), or 4x6 ($PHOTO_BITMAP_WIDTH)."
+                "Draft width must match a supported A4, A5, or A6 paper profile."
             }
             require(capturedTemplate.size > TEMPLATE_RASTER_OFFSET + 54) { "The captured Epson job template is incomplete." }
 
@@ -152,14 +163,14 @@ object Escp2RasterEncoder {
 
             val hReset = horizontalResetFor(width)
             val output = ByteArrayOutputStream()
-            output.write(capturedTemplate, 0, TEMPLATE_RASTER_OFFSET)
+            output.write(prepareTemplateHeader(capturedTemplate, width))
             output.write(RESOLUTION_DRAFT)
             output.write(buildPaperSetupCommands(width, isDraft = true))
             output.write(hReset)
 
             val activeChannels = if (isColor) inkChannelsDraft else inkChannelsDraft.take(1)
 
-            for (y in 0 until originalHeight + 120 step 60) {
+            for (y in 0 until originalHeight step 60) {
                 var writtenCount = 0
                 activeChannels.forEach { channel ->
                     val channelBaseY = y + channel.offsetDelta
@@ -202,10 +213,10 @@ object Escp2RasterEncoder {
             return output.toByteArray()
         }
 
-        // STANDARD / STANDARD_VIVID / PHOTO paths (360x360 DPI, 2-pass weave, M=-120, Y=-240, start at y = 0)
-        require(width == TEST_BITMAP_WIDTH || width == PHOTO_BITMAP_WIDTH || width == A5_BITMAP_WIDTH)
+        // STANDARD / STANDARD_VIVID / PHOTO paths (360x360 DPI, 2-pass weave, M=-120, Y=-240; horizontal reset is profile-specific).
+        require(width in supportedRasterWidths)
         {
-            "Width must be $TEST_BITMAP_WIDTH pixels (A4), $A5_BITMAP_WIDTH pixels (A5), or $PHOTO_BITMAP_WIDTH pixels (4×6) at 360 DPI."
+            "Bitmap width must match a supported A4, A5, or A6 paper profile at 360 DPI."
         }
         require(capturedTemplate.size > TEMPLATE_RASTER_OFFSET + 54) { "The captured Epson job template is incomplete." }
 
@@ -234,12 +245,12 @@ object Escp2RasterEncoder {
 
         val hReset = horizontalResetFor(width)
         val output = ByteArrayOutputStream()
-        output.write(capturedTemplate, 0, TEMPLATE_RASTER_OFFSET)
+        output.write(prepareTemplateHeader(capturedTemplate, width))
         output.write(RESOLUTION_STANDARD)
         output.write(buildPaperSetupCommands(width, isDraft = false))
         output.write(hReset)
 
-        for (y in 0 until originalHeight + 240 step 120) {
+        for (y in 0 until originalHeight step 120) {
             // --- PASS 1: Even rows (0, 2, 4, ... 58) ---
             var pass1WrittenCount = 0
             (if (isColor) inkChannelsStandard else inkChannelsStandard.take(1)).forEach { channel ->
@@ -468,6 +479,8 @@ object Escp2RasterEncoder {
     }
 
     private data class InkChannel(val commandColor: Int, val component: Int, val offsetDelta: Int)
+
+    private val supportedRasterWidths = PaperProfiles.all.map { it.rasterWidthPx }.toSet()
 
     private const val BITS_PER_PIXEL = 2
     private const val PIXELS_PER_BYTE = 4

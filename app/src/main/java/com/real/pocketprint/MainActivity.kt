@@ -39,6 +39,7 @@ import com.real.pocketprint.ui.print.PrintOptions
 import com.real.pocketprint.printer.PrinterDiscoveryViewModel
 import com.real.pocketprint.printer.Escp2RasterEncoder
 import com.real.pocketprint.printer.PrintQuality
+import com.real.pocketprint.printer.PaperProfiles
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.ui.theme.PocketPrintTheme
 import kotlinx.coroutines.Dispatchers
@@ -200,23 +201,12 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 val pageCount = renderer?.pageCount ?: 1
                                                 val copies = options.copies.coerceIn(1, 99)
-                                                // A5 (2004x2880 Standard, 2004x1440 Draft) matches A4's calibrated ~3mm border ratio and band multiples (pending physical half-sheet test).
-                                                val targetWidth = when (options.paperSize) {
-                                                    "4×6" -> Escp2RasterEncoder.PHOTO_BITMAP_WIDTH
-                                                    "A5" -> Escp2RasterEncoder.A5_BITMAP_WIDTH
-                                                    else -> Escp2RasterEncoder.TEST_BITMAP_WIDTH
-                                                }
-                                                val targetHeight = when (options.quality) {
-                                                    PrintQuality.DRAFT -> when (options.paperSize) {
-                                                        "4×6" -> Escp2RasterEncoder.PHOTO_BITMAP_HEIGHT / 2
-                                                        "A5" -> Escp2RasterEncoder.A5_BITMAP_HEIGHT / 2
-                                                        else -> 2064
-                                                    }
-                                                    else -> when (options.paperSize) {
-                                                        "4×6" -> Escp2RasterEncoder.PHOTO_BITMAP_HEIGHT
-                                                        "A5" -> Escp2RasterEncoder.A5_BITMAP_HEIGHT
-                                                        else -> 4128
-                                                    }
+                                                val paperProfile = PaperProfiles.fromLabel(options.paperSize)
+                                                val targetWidth = paperProfile.rasterWidthPx
+                                                val targetHeight = if (options.quality == PrintQuality.DRAFT) {
+                                                    paperProfile.draftRasterHeightPx
+                                                } else {
+                                                    paperProfile.standardRasterHeightPx
                                                 }
                                                 val template = assets.open(Escp2RasterEncoder.TEMPLATE_ASSET).use { it.readBytes() }
 

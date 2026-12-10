@@ -108,10 +108,11 @@ class PrintJobViewModel(application: Application) : AndroidViewModel(application
                     printer.attributes.getValues("print-color-mode-supported")
                 } else emptyList()
                 val mediaCodes = printer.mediaSupported
-                val requestedMedia = if (paperSize.equals("A4", true)) {
-                    mediaCodes.firstOrNull { it.contains("a4", true) }
-                } else {
-                    mediaCodes.firstOrNull { it.contains("4x6", true) || it.contains("index-4x6", true) }
+                val requestedMedia = when (paperSize.uppercase()) {
+                    "A4" -> mediaCodes.firstOrNull { it.contains("a4", true) }
+                    "A5" -> mediaCodes.firstOrNull { it.contains("a5", true) }
+                    "A6" -> mediaCodes.firstOrNull { it.contains("a6", true) }
+                    else -> null
                 }
                 _uiState.value = _uiState.value.copy(status = "Submitting print job…")
                 val ippJob = withContext(Dispatchers.IO) {
