@@ -49,6 +49,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private fun rotateBitmapIfLandscape(source: Bitmap, isLandscape: Boolean): Bitmap {
+    if (!isLandscape) return source
+    val matrix = Matrix().apply { postRotate(90f) }
+    return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+}
+
 private fun fitUsbContentRect(
     sourceWidth: Int,
     sourceHeight: Int,
@@ -222,10 +228,20 @@ class MainActivity : ComponentActivity() {
                                                                 try {
                                                                     val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                     Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val fitted = fitUsbContentRect(page.width, page.height, targetWidth, targetHeight, options)
-                                                                    val scaleX = fitted.width() / page.width
+                                                                    val srcW = if (options.isLandscape) page.height else page.width
+                                                                    val srcH = if (options.isLandscape) page.width else page.height
+                                                                    val fitted = fitUsbContentRect(srcW, srcH, targetWidth, targetHeight, options)
+                                                                    val scaleX = fitted.width() / srcW
                                                                     val scaleY = if (options.quality == PrintQuality.DRAFT) scaleX * 0.5f else scaleX
-                                                                    val matrix = Matrix().apply { setScale(scaleX, scaleY); postTranslate(fitted.left, fitted.top) }
+                                                                    val matrix = Matrix().apply {
+                                                                        setScale(scaleX, scaleY)
+                                                                        if (options.isLandscape) {
+                                                                            postRotate(90f)
+                                                                            postTranslate(fitted.right, fitted.top)
+                                                                        } else {
+                                                                            postTranslate(fitted.left, fitted.top)
+                                                                        }
+                                                                    }
                                                                     val clip = Rect(
                                                                         fitted.left.toInt().coerceAtLeast(0),
                                                                         fitted.top.toInt().coerceAtLeast(0),
@@ -237,9 +253,11 @@ class MainActivity : ComponentActivity() {
                                                                 } finally { page.close() }
                                                             }
                                                             printSource.uri != null -> {
-                                                                val original = contentResolver.openInputStream(printSource.uri).use { stream ->
+                                                                val decoded = contentResolver.openInputStream(printSource.uri).use { stream ->
                                                                     stream?.let { android.graphics.BitmapFactory.decodeStream(it) }
                                                                 } ?: error("The selected image could not be decoded.")
+                                                                val original = rotateBitmapIfLandscape(decoded, options.isLandscape)
+                                                                if (original !== decoded) decoded.recycle()
                                                                 try {
                                                                     val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                     val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
@@ -249,7 +267,9 @@ class MainActivity : ComponentActivity() {
                                                                 } finally { original.recycle() }
                                                             }
                                                             else -> {
-                                                                val bars = Escp2RasterEncoder.createColorBarTestBitmap()
+                                                                val rawBars = Escp2RasterEncoder.createColorBarTestBitmap()
+                                                                val bars = rotateBitmapIfLandscape(rawBars, options.isLandscape)
+                                                                if (bars !== rawBars) rawBars.recycle()
                                                                 try {
                                                                     val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                     val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }

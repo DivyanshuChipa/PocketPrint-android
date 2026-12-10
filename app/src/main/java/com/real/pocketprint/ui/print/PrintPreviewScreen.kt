@@ -78,6 +78,7 @@ data class PrintOptions(
     val isColor: Boolean,
     val paperSize: String,
     val quality: PrintQuality = PrintQuality.STANDARD,
+    val isLandscape: Boolean = false,
     val marginTopMm: Float = 0f,
     val marginBottomMm: Float = 0f,
     val marginLeftMm: Float = 0f,
@@ -125,6 +126,7 @@ fun PrintPreviewScreen(
     var marginLeftMm by rememberSaveable(source.name) { mutableStateOf(0f) }
     var marginRightMm by rememberSaveable(source.name) { mutableStateOf(0f) }
     var quality by rememberSaveable(source.name) { mutableStateOf(PrintQuality.STANDARD) }
+    var isLandscape by rememberSaveable(source.name) { mutableStateOf(false) }
     var showProgress by rememberSaveable(source.name) { mutableStateOf(false) }
     var showUsbProgress by rememberSaveable(source.name) { mutableStateOf(false) }
     val printOptions = PrintOptions(
@@ -132,6 +134,7 @@ fun PrintPreviewScreen(
         isColor = colorMode,
         paperSize = paperSize,
         quality = quality,
+        isLandscape = isLandscape,
         marginTopMm = marginTopMm,
         marginBottomMm = marginBottomMm,
         marginLeftMm = marginLeftMm,
@@ -227,12 +230,15 @@ fun PrintPreviewScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 val paperProfile = PaperProfiles.fromLabel(paperSize)
-                val aspectRatio = paperProfile.paperWidthMm / paperProfile.paperHeightMm
-                val pageWidthMm = paperProfile.paperWidthMm
-                val pageHeightMm = paperProfile.paperHeightMm
+                val pageWidthMm = if (isLandscape) paperProfile.paperHeightMm else paperProfile.paperWidthMm
+                val pageHeightMm = if (isLandscape) paperProfile.paperWidthMm else paperProfile.paperHeightMm
+                val aspectRatio = pageWidthMm / pageHeightMm
                 Surface(
-                    modifier = Modifier
-                        .fillMaxHeight(0.98f)
+                    modifier = (if (isLandscape) {
+                        Modifier.fillMaxWidth(0.92f)
+                    } else {
+                        Modifier.fillMaxHeight(0.98f)
+                    })
                         .heightIn(max = 290.dp)
                         .aspectRatio(aspectRatio),
                     shape = RoundedCornerShape(3.dp),
@@ -273,6 +279,7 @@ fun PrintPreviewScreen(
             ColorModeControl(colorMode = colorMode, onColorModeChange = { colorMode = it })
             QualityControl(selected = quality, onSelected = { quality = it })
             PaperSizeControl(selected = paperSize, onSelected = { paperSize = it })
+            OrientationControl(isLandscape = isLandscape, onSelected = { isLandscape = it })
             if (!PaperProfiles.fromLabel(paperSize).hardwareValidated) {
                 Text(
                     "A6 USB alignment is an initial profile; verify with a test print.",
@@ -412,7 +419,7 @@ private fun PhotoPlaceholder(source: PrintSource) {
             bitmap = bitmap!!.asImageBitmap(),
             contentDescription = source.name,
             modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.Fit,
         )
     } else {
         Column(
@@ -477,6 +484,25 @@ private fun PaperSizeControl(selected: String, onSelected: (String) -> Unit) {
                     onClick = { onSelected(size) },
                     label = { Text(size) },
                     leadingIcon = if (selected == size) {
+                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    } else null,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrientationControl(isLandscape: Boolean, onSelected: (Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Orientation", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(false to "Portrait", true to "Landscape").forEach { (landscape, label) ->
+                FilterChip(
+                    selected = isLandscape == landscape,
+                    onClick = { onSelected(landscape) },
+                    label = { Text(label) },
+                    leadingIcon = if (isLandscape == landscape) {
                         { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
                     } else null,
                 )

@@ -231,8 +231,9 @@ object Escp2RasterEncoder {
         val paddedPixels = IntArray(width * paddedHeight)
         Arrays.fill(paddedPixels, Color.WHITE)
         bitmap.getPixels(paddedPixels, 0, width, 0, 0, width, originalHeight)
-        if (isColor && quality == PrintQuality.STANDARD_VIVID) {
-            val saturation = ColorMatrix().apply { setSaturation(1.25f) }.getArray()
+        if (isColor && (quality == PrintQuality.STANDARD_VIVID || quality == PrintQuality.PHOTO)) {
+            val boost = if (quality == PrintQuality.STANDARD_VIVID) 1.25f else 1.15f
+            val saturation = ColorMatrix().apply { setSaturation(boost) }.getArray()
             for (index in 0 until width * originalHeight) {
                 val px = paddedPixels[index]
                 if (Color.red(px) >= 250 && Color.green(px) >= 250 && Color.blue(px) >= 250) {
@@ -248,6 +249,10 @@ object Escp2RasterEncoder {
         output.write(prepareTemplateHeader(capturedTemplate, width))
         output.write(RESOLUTION_STANDARD)
         output.write(buildPaperSetupCommands(width, isDraft = false))
+        if (quality == PrintQuality.PHOTO) {
+            output.write(byteArrayOf(0x1B, 0x28, 0x6D, 0x01, 0x00, 0x52)) // ESC ( m: Photo Glossy Media
+            output.write(byteArrayOf(0x1B, 0x28, 0x65, 0x02, 0x00, 0x00, 0x12)) // ESC ( e: Fine Photo Droplets
+        }
         output.write(hReset)
 
         for (y in 0 until originalHeight step 120) {
