@@ -172,6 +172,16 @@ class MainActivity : ComponentActivity() {
                     composable("passport") {
                         PassportScreen(
                             onBack = { navController.popBackStack() },
+                            onContinueToPreview = { sheetUri, paperLabel ->
+                                showPrintPreview(
+                                    PrintSource(
+                                        name = "Passport Photos ($paperLabel)",
+                                        uri = sheetUri,
+                                        isPhoto = true,
+                                        defaultPaperSize = paperLabel,
+                                    ),
+                                )
+                            },
                         )
                     }
                     composable("id_card") {

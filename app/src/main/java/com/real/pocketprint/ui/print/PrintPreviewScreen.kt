@@ -75,6 +75,7 @@ data class PrintSource(
     val name: String,
     val uri: Uri? = null,
     val isPhoto: Boolean = false,
+    val defaultPaperSize: String? = null,
 )
 
 enum class PageRangeMode(val label: String) {
@@ -166,7 +167,7 @@ fun PrintPreviewScreen(
     var copies by rememberSaveable(source.name) { mutableIntStateOf(1) }
     var colorMode by rememberSaveable(source.name) { mutableStateOf(true) }
     var paperSize by rememberSaveable(source.name) {
-        mutableStateOf(if (source.isPhoto) "A6" else "A4")
+        mutableStateOf(source.defaultPaperSize ?: if (source.isPhoto) "A6" else "A4")
     }
     var marginPreset by rememberSaveable(source.name) { mutableStateOf("None") }
     var marginTopMm by rememberSaveable(source.name) { mutableStateOf(0f) }
