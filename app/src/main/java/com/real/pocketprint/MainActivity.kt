@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.provider.OpenableColumns
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
@@ -14,7 +15,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -129,6 +134,26 @@ class MainActivity : ComponentActivity() {
                         showPrintPreview(PrintSource(name = contentResolver.displayName(it), uri = it, isPhoto = true))
                     }
                 }
+                val scannerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartIntentSenderForResult(),
+                ) { result ->
+                    if (result.resultCode == RESULT_OK) {
+                        val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
+                        val pdf = scanResult?.pdf
+                        if (pdf != null) {
+                            showPrintPreview(
+                                PrintSource(
+                                    name = "Scanned Document (${pdf.pageCount}p).pdf",
+                                    uri = pdf.uri,
+                                ),
+                            )
+                        } else {
+                            Toast.makeText(this@MainActivity, "Scan did not produce a PDF.", Toast.LENGTH_SHORT).show()
+                        }
+                    } else if (result.resultCode != RESULT_CANCELED) {
+                        Toast.makeText(this@MainActivity, "Document scan failed.", Toast.LENGTH_SHORT).show()
+                    }
+                }
 
                 NavHost(
                     navController = navController,
@@ -143,6 +168,26 @@ class MainActivity : ComponentActivity() {
                                 )
                             },
                             onPrintPhotoClick = { photoPicker.launch("image/*") },
+                            onCameraScanClick = {
+                                val options = GmsDocumentScannerOptions.Builder()
+                                    .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                                    .setGalleryImportAllowed(true)
+                                    .setPageLimit(20)
+                                    .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                                    .build()
+                                GmsDocumentScanning.getClient(options)
+                                    .getStartScanIntent(this@MainActivity)
+                                    .addOnSuccessListener { intentSender ->
+                                        scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                                    }
+                                    .addOnFailureListener { error ->
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Scanner unavailable: ${error.localizedMessage ?: "Google Play Services required"}",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                            },
                             onPassportPrintClick = {
                                 navController.navigate("passport") { launchSingleTop = true }
                             },
