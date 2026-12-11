@@ -1,7 +1,10 @@
 package com.real.pocketprint.ui.print
 
 import android.net.Uri
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.pdf.PdfRenderer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +41,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,12 +77,56 @@ data class PrintSource(
     val isPhoto: Boolean = false,
 )
 
+enum class PageRangeMode(val label: String) {
+    ALL("All"),
+    ODD("Odd"),
+    EVEN("Even"),
+    CUSTOM("Custom"),
+}
+
+/**
+ * Parses a 1-based page range string (e.g. "2", "1,3", "2-4") into sorted 0-based page indices.
+ * Returns null if the input is empty, malformed, or out of [1..totalPages].
+ */
+fun resolveSelectedPages(mode: PageRangeMode, customInput: String, totalPages: Int): List<Int>? {
+    if (totalPages <= 0) return emptyList()
+    return when (mode) {
+        PageRangeMode.ALL -> (0 until totalPages).toList()
+        PageRangeMode.ODD -> (0 until totalPages).filter { it % 2 == 0 }.takeIf { it.isNotEmpty() }
+        PageRangeMode.EVEN -> (0 until totalPages).filter { it % 2 == 1 }.takeIf { it.isNotEmpty() }
+        PageRangeMode.CUSTOM -> {
+            val trimmed = customInput.trim()
+            if (trimmed.isEmpty()) return null
+            val pages = linkedSetOf<Int>()
+            for (part in trimmed.split(',')) {
+                val token = part.trim()
+                if (token.isEmpty()) return null
+                if ('-' in token) {
+                    val bounds = token.split('-')
+                    if (bounds.size != 2) return null
+                    val start = bounds[0].trim().toIntOrNull() ?: return null
+                    val end = bounds[1].trim().toIntOrNull() ?: return null
+                    if (start < 1 || end > totalPages || start > end) return null
+                    for (p in start..end) pages.add(p - 1)
+                } else {
+                    val page = token.toIntOrNull() ?: return null
+                    if (page !in 1..totalPages) return null
+                    pages.add(page - 1)
+                }
+            }
+            pages.sorted().takeIf { it.isNotEmpty() }
+        }
+    }
+}
+
 data class PrintOptions(
     val copies: Int,
     val isColor: Boolean,
     val paperSize: String,
     val quality: PrintQuality = PrintQuality.STANDARD,
     val isLandscape: Boolean = false,
+    val pageRangeMode: PageRangeMode = PageRangeMode.ALL,
+    val customPageRange: String = "",
     val marginTopMm: Float = 0f,
     val marginBottomMm: Float = 0f,
     val marginLeftMm: Float = 0f,
@@ -127,14 +175,27 @@ fun PrintPreviewScreen(
     var marginRightMm by rememberSaveable(source.name) { mutableStateOf(0f) }
     var quality by rememberSaveable(source.name) { mutableStateOf(PrintQuality.STANDARD) }
     var isLandscape by rememberSaveable(source.name) { mutableStateOf(false) }
+    var previewPageIndex by rememberSaveable(source.name) { mutableIntStateOf(0) }
+    var pdfPageCount by rememberSaveable(source.name) { mutableIntStateOf(0) }
+    var pageRangeMode by rememberSaveable(source.name) { mutableStateOf(PageRangeMode.ALL) }
+    var customPageRange by rememberSaveable(source.name) { mutableStateOf("") }
     var showProgress by rememberSaveable(source.name) { mutableStateOf(false) }
     var showUsbProgress by rememberSaveable(source.name) { mutableStateOf(false) }
+    val isPdfSource = !source.isPhoto && source.uri != null
+    val resolvedPdfPages = if (isPdfSource && pdfPageCount > 0) {
+        resolveSelectedPages(pageRangeMode, customPageRange, pdfPageCount)
+    } else {
+        null
+    }
+    val isPageRangeValid = !isPdfSource || pdfPageCount == 0 || resolvedPdfPages != null
     val printOptions = PrintOptions(
         copies = copies,
         isColor = colorMode,
         paperSize = paperSize,
         quality = quality,
         isLandscape = isLandscape,
+        pageRangeMode = pageRangeMode,
+        customPageRange = customPageRange,
         marginTopMm = marginTopMm,
         marginBottomMm = marginBottomMm,
         marginLeftMm = marginLeftMm,
@@ -157,8 +218,8 @@ fun PrintPreviewScreen(
         bottomBar = {
             Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surface) {
                 Button(
-                    enabled = (selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) ||
-                        (selectedTransport == "USB OTG" && printOptions.hasValidUsbContentArea()),
+                    enabled = isPageRangeValid && ((selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) ||
+                        (selectedTransport == "USB OTG" && printOptions.hasValidUsbContentArea())),
                     onClick = {
                         if (selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) {
                             printJobViewModel.startPrint(source, selectedWifiPrinter, copies, paperSize, colorMode)
@@ -266,7 +327,16 @@ fun PrintPreviewScreen(
                             if (source.isPhoto) {
                                 PhotoPlaceholder(source)
                             } else if (source.uri != null) {
-                                SelectedDocumentPlaceholder(source.name)
+                                PdfPreviewContent(
+                                    source = source,
+                                    pageIndex = previewPageIndex,
+                                    onPageCountLoaded = { count ->
+                                        pdfPageCount = count
+                                        if (count > 0 && previewPageIndex >= count) {
+                                            previewPageIndex = count - 1
+                                        }
+                                    },
+                                )
                             } else {
                                 InvoicePlaceholder()
                             }
@@ -275,7 +345,43 @@ fun PrintPreviewScreen(
                 }
             }
 
+            if (!source.isPhoto && source.uri != null && pdfPageCount > 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = { if (previewPageIndex > 0) previewPageIndex-- },
+                        enabled = previewPageIndex > 0,
+                    ) {
+                        Text("< Prev")
+                    }
+                    Text(
+                        text = "Page ${previewPageIndex + 1} of $pdfPageCount",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                    TextButton(
+                        onClick = { if (previewPageIndex < pdfPageCount - 1) previewPageIndex++ },
+                        enabled = previewPageIndex < pdfPageCount - 1,
+                    ) {
+                        Text("Next >")
+                    }
+                }
+            }
+
             CopiesControl(copies = copies, onCopiesChange = { copies = it.coerceIn(1, 99) })
+            if (isPdfSource && pdfPageCount > 0) {
+                PageRangeControl(
+                    selectedMode = pageRangeMode,
+                    customRange = customPageRange,
+                    totalPages = pdfPageCount,
+                    resolvedPages = resolvedPdfPages,
+                    onModeSelected = { pageRangeMode = it },
+                    onCustomRangeChange = { customPageRange = it },
+                )
+            }
             ColorModeControl(colorMode = colorMode, onColorModeChange = { colorMode = it })
             QualityControl(selected = quality, onSelected = { quality = it })
             PaperSizeControl(selected = paperSize, onSelected = { paperSize = it })
@@ -374,6 +480,51 @@ private fun InvoicePlaceholder() {
             Text("Total Due", style = MaterialTheme.typography.titleSmall)
             Text("\$1,480", style = MaterialTheme.typography.titleSmall)
         }
+    }
+}
+
+@Composable
+private fun PdfPreviewContent(
+    source: PrintSource,
+    pageIndex: Int,
+    onPageCountLoaded: (Int) -> Unit,
+) {
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(initialValue = null, source.uri, pageIndex) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                source.uri?.let { uri ->
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        PdfRenderer(pfd).use { renderer ->
+                            onPageCountLoaded(renderer.pageCount)
+                            if (renderer.pageCount <= 0) return@let null
+                            val safeIndex = pageIndex.coerceIn(0, renderer.pageCount - 1)
+                            renderer.openPage(safeIndex).use { page ->
+                                val targetWidth = 900
+                                val targetHeight = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * targetWidth)
+                                    .toInt()
+                                    .coerceAtLeast(1)
+                                val rendered = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                                Canvas(rendered).drawColor(android.graphics.Color.WHITE)
+                                page.render(rendered, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                rendered
+                            }
+                        }
+                    }
+                }
+            }.getOrNull()
+        }
+    }
+
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap!!.asImageBitmap(),
+            contentDescription = "${source.name} page ${pageIndex + 1}",
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Fit,
+        )
+    } else {
+        SelectedDocumentPlaceholder(source.name)
     }
 }
 
@@ -488,6 +639,67 @@ private fun PaperSizeControl(selected: String, onSelected: (String) -> Unit) {
                     } else null,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PageRangeControl(
+    selectedMode: PageRangeMode,
+    customRange: String,
+    totalPages: Int,
+    resolvedPages: List<Int>?,
+    onModeSelected: (PageRangeMode) -> Unit,
+    onCustomRangeChange: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Page Range", style = MaterialTheme.typography.titleSmall)
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PageRangeMode.values().forEach { mode ->
+                FilterChip(
+                    selected = selectedMode == mode,
+                    onClick = { onModeSelected(mode) },
+                    label = { Text(mode.label) },
+                    leadingIcon = if (selectedMode == mode) {
+                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    } else null,
+                )
+            }
+        }
+        if (selectedMode == PageRangeMode.CUSTOM) {
+            OutlinedTextField(
+                value = customRange,
+                onValueChange = onCustomRangeChange,
+                label = { Text("Pages (e.g. 2, 1,3, 2-4)") },
+                singleLine = true,
+                isError = resolvedPages == null,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (resolvedPages != null) {
+            val summary = if (resolvedPages.size <= 6) {
+                resolvedPages.joinToString(", ") { "${it + 1}" }
+            } else {
+                "${resolvedPages.first() + 1}..${resolvedPages.last() + 1}"
+            }
+            Text(
+                text = "Printing: Page${if (resolvedPages.size == 1) "" else "s"} $summary (${resolvedPages.size} ${if (resolvedPages.size == 1) "page" else "pages"})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                text = if (selectedMode == PageRangeMode.EVEN && totalPages < 2) {
+                    "No even pages in this 1-page PDF."
+                } else {
+                    "Enter valid pages between 1 and $totalPages (e.g. 2, 1,3, or 2-4)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
 }

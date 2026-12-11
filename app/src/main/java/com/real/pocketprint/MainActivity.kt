@@ -32,10 +32,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.real.pocketprint.ui.home.HomeScreen
+import com.real.pocketprint.ui.idcard.IdCardScreen
+import com.real.pocketprint.ui.passport.PassportScreen
 import com.real.pocketprint.ui.print.PrintJobViewModel
 import com.real.pocketprint.ui.print.PrintPreviewScreen
 import com.real.pocketprint.ui.print.PrintSource
 import com.real.pocketprint.ui.print.PrintOptions
+import com.real.pocketprint.ui.print.resolveSelectedPages
 import com.real.pocketprint.printer.PrinterDiscoveryViewModel
 import com.real.pocketprint.printer.Escp2RasterEncoder
 import com.real.pocketprint.printer.PrintQuality
@@ -140,18 +143,11 @@ class MainActivity : ComponentActivity() {
                                 )
                             },
                             onPrintPhotoClick = { photoPicker.launch("image/*") },
-                            onBrowseFilesClick = {
-                                documentPicker.launch(arrayOf("application/pdf"))
+                            onPassportPrintClick = {
+                                navController.navigate("passport") { launchSingleTop = true }
                             },
-                            onRecentFileClick = { fileName ->
-                                showPrintPreview(
-                                    PrintSource(
-                                        name = fileName,
-                                        isPhoto = fileName.endsWith(".png", ignoreCase = true) ||
-                                            fileName.endsWith(".jpg", ignoreCase = true) ||
-                                            fileName.endsWith(".jpeg", ignoreCase = true),
-                                    ),
-                                )
+                            onIdCardPrintClick = {
+                                navController.navigate("id_card") { launchSingleTop = true }
                             },
                             printerDiscoveryState = discoveryState,
                             selectedWifiPrinter = selectedWifiPrinter,
@@ -170,6 +166,25 @@ class MainActivity : ComponentActivity() {
                                 } else {
                                     discoveryViewModel.startWifiDiscovery()
                                 }
+                            },
+                        )
+                    }
+                    composable("passport") {
+                        PassportScreen(
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable("id_card") {
+                        IdCardScreen(
+                            onBack = { navController.popBackStack() },
+                            onContinueToPreview = { sheetUri ->
+                                showPrintPreview(
+                                    PrintSource(
+                                        name = "ID Card (Front + Back)",
+                                        uri = sheetUri,
+                                        isPhoto = true,
+                                    ),
+                                )
                             },
                         )
                     }
@@ -206,6 +221,12 @@ class MainActivity : ComponentActivity() {
                                                     renderer = android.graphics.pdf.PdfRenderer(pfd!!)
                                                 }
                                                 val pageCount = renderer?.pageCount ?: 1
+                                                val selectedPages = if (renderer != null) {
+                                                    resolveSelectedPages(options.pageRangeMode, options.customPageRange, pageCount)
+                                                        ?: error("Selected page range is invalid.")
+                                                } else {
+                                                    listOf(0)
+                                                }
                                                 val copies = options.copies.coerceIn(1, 99)
                                                 val paperProfile = PaperProfiles.fromLabel(options.paperSize)
                                                 val targetWidth = paperProfile.rasterWidthPx
@@ -217,10 +238,10 @@ class MainActivity : ComponentActivity() {
                                                 val template = assets.open(Escp2RasterEncoder.TEMPLATE_ASSET).use { it.readBytes() }
 
                                                 for (copyIndex in 0 until copies) {
-                                                    for (pageIndex in 0 until pageCount) {
+                                                    selectedPages.forEachIndexed { selectedPos, pageIndex ->
                                                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                                         discoveryViewModel.updateUsbPrintProgress(
-                                                            "Printing page ${pageIndex + 1}/$pageCount · copy ${copyIndex + 1}/$copies",
+                                                            "Printing page ${pageIndex + 1}/$pageCount (${selectedPos + 1}/${selectedPages.size}) · copy ${copyIndex + 1}/$copies",
                                                         )
                                                         val bitmap = when {
                                                             renderer != null -> {

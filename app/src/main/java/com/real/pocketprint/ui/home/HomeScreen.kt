@@ -21,10 +21,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.OfflineBolt
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Usb
@@ -71,12 +72,6 @@ private data class HomeAction(
     val onClick: () -> Unit,
 )
 
-private data class RecentFile(
-    val name: String,
-    val details: String,
-    val icon: ImageVector,
-)
-
 @Composable
 fun HomeScreen(
     modifier: Modifier = Modifier,
@@ -85,8 +80,8 @@ fun HomeScreen(
     onPrintPhotoClick: () -> Unit = {},
     onCameraScanClick: () -> Unit = {},
     onPrintQueueClick: () -> Unit = {},
-    onBrowseFilesClick: () -> Unit = {},
-    onRecentFileClick: (String) -> Unit = {},
+    onPassportPrintClick: () -> Unit = {},
+    onIdCardPrintClick: () -> Unit = {},
     printerDiscoveryState: PrinterDiscoveryUiState = PrinterDiscoveryUiState(),
     onScanWifiPrintersClick: () -> Unit = {},
     selectedWifiPrinter: WifiPrinterDetails? = null,
@@ -108,10 +103,8 @@ fun HomeScreen(
         HomeAction("Print Photo", "JPG, PNG, HEIC", Icons.Rounded.Image, onPrintPhotoClick),
         HomeAction("Camera Scan", "Auto-crop & PDF", Icons.Rounded.DocumentScanner, onCameraScanClick),
         HomeAction("Print Queue", "No active jobs", Icons.Rounded.Print, onPrintQueueClick),
-    )
-    val recentFiles = listOf(
-        RecentFile("Q4_Client_Invoice.pdf", "A4 • 1 page • 420 KB", Icons.Rounded.PictureAsPdf),
-        RecentFile("Boarding_Pass_4x6.png", "4×6 • 1.2 MB", Icons.Rounded.Image),
+        HomeAction("Passport Print", "Passport-size photo sheet", Icons.Rounded.Badge, onPassportPrintClick),
+        HomeAction("ID Card Print", "Front + back layout", Icons.Rounded.CreditCard, onIdCardPrintClick),
     )
 
     LazyColumn(
@@ -164,20 +157,10 @@ fun HomeScreen(
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SectionHeading(title = "Recent Files")
-                    TextButton(onClick = onBrowseFilesClick, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text("Browse All")
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    recentFiles.forEach { file ->
-                        RecentFileRow(file = file, onClick = { onRecentFileClick(file.name) })
-                    }
+                SectionHeading(title = "Photo & ID Tools")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ActionCard(actions[4], Modifier.weight(1f))
+                    ActionCard(actions[5], Modifier.weight(1f))
                 }
             }
         }
@@ -645,39 +628,6 @@ private fun ActionCard(action: HomeAction, modifier: Modifier = Modifier) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun RecentFileRow(file: RecentFile, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = surfaceLowestColor()),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(
-                modifier = Modifier.size(36.dp),
-                shape = MaterialTheme.shapes.extraSmall,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.primary,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(file.icon, contentDescription = null, modifier = Modifier.size(20.dp))
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(file.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(file.details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
