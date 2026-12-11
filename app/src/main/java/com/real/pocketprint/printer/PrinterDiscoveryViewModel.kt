@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import org.json.JSONArray
+import org.json.JSONObject
 import android.content.IntentFilter
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
@@ -77,6 +79,26 @@ data class WifiPrinterDetails(
     }
 }
 
+enum class PrintJobStatus(val label: String) {
+    PRINTING("Printing"),
+    PRINTED("Printed"),
+    CANCELLED("Cancelled"),
+    FAILED("Failed"),
+}
+
+data class PrintHistoryItem(
+    val id: Long,
+    val title: String,
+    val paperSize: String,
+    val qualityLabel: String,
+    val copies: Int,
+    val timestampMillis: Long,
+    val status: PrintJobStatus,
+    val statusDetail: String,
+    val uriString: String? = null,
+    val isPhoto: Boolean = false,
+)
+
 data class PrinterDiscoveryUiState(
     val usbDevices: List<UsbDeviceDetails> = emptyList(),
     val wifiPrinters: List<WifiPrinterDetails> = emptyList(),
@@ -90,6 +112,7 @@ data class PrinterDiscoveryUiState(
     val usbTransferInProgress: Boolean = false,
     val usbTransferStatus: String? = null,
     val usbPrintProgressText: String? = null,
+    val printHistory: List<PrintHistoryItem> = emptyList(),
 )
 
 class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(application) {
@@ -103,6 +126,7 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
     private val pendingUsbPermissions = mutableSetOf<Int>()
     private val deniedUsbPermissions = mutableSetOf<Int>()
     private val usbClaimChecks = mutableMapOf<Pair<Int, Int>, String>()
+    private val historyPrefs = appContext.getSharedPreferences("pocketprint_history", Context.MODE_PRIVATE)
     private val pendingUsbClaimChecks = mutableSetOf<Pair<Int, Int>>()
     private val resolvingWifiServices = mutableSetOf<String>()
     private val wifiPrintersByName = linkedMapOf<String, WifiPrinterDetails>()
@@ -146,6 +170,7 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
     }
 
     init {
+        loadSavedHistory()
         registerUsbReceiver()
         refreshUsbDevices(requestPermissions = true)
     }
@@ -249,40 +274,143 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    fun beginUsbPrint(progressText: String) {
+    fun beginUsbPrint(
+        progressText: String,
+        title: String = "USB Print Job",
+        paperSize: String = "A4",
+        qualityLabel: String = "Standard",
+        copies: Int = 1,
+        uriString: String? = null,
+        isPhoto: Boolean = false,
+    ) {
+        val newItem = PrintHistoryItem(
+            id = System.nanoTime(),
+            title = title,
+            paperSize = paperSize,
+            qualityLabel = qualityLabel,
+            copies = copies,
+            timestampMillis = System.currentTimeMillis(),
+            status = PrintJobStatus.PRINTING,
+            statusDetail = progressText,
+            uriString = uriString,
+            isPhoto = isPhoto,
+        )
+        val updatedHistory = (listOf(newItem) + _uiState.value.printHistory).take(30)
         _uiState.value = _uiState.value.copy(
             usbTransferInProgress = true,
             usbTransferSentBytes = 0,
             usbTransferTotalBytes = 0,
             usbPrintProgressText = progressText,
             usbTransferStatus = progressText,
+            printHistory = updatedHistory,
         )
     }
 
     fun updateUsbPrintProgress(progressText: String) {
+        val updatedHistory = _uiState.value.printHistory.mapIndexed { index, item ->
+            if (index == 0 && item.status == PrintJobStatus.PRINTING) {
+                item.copy(statusDetail = progressText)
+            } else item
+        }
         _uiState.value = _uiState.value.copy(
             usbTransferInProgress = true,
             usbTransferSentBytes = 0,
             usbTransferTotalBytes = 0,
             usbPrintProgressText = progressText,
             usbTransferStatus = progressText,
+            printHistory = updatedHistory,
         )
     }
 
-    fun finishUsbPrint(status: String) {
+    fun finishUsbPrint(status: String, cancelled: Boolean = false) {
+        val targetStatus = if (cancelled) PrintJobStatus.CANCELLED else PrintJobStatus.PRINTED
+        val updatedHistory = _uiState.value.printHistory.mapIndexed { index, item ->
+            if (index == 0 && item.status == PrintJobStatus.PRINTING) {
+                item.copy(status = targetStatus, statusDetail = status)
+            } else item
+        }
         _uiState.value = _uiState.value.copy(
             usbTransferInProgress = false,
             usbPrintProgressText = status,
             usbTransferStatus = status,
+            printHistory = updatedHistory,
         )
+        saveHistory(updatedHistory)
     }
 
     fun failUsbPrint(message: String) {
+        val updatedHistory = _uiState.value.printHistory.mapIndexed { index, item ->
+            if (index == 0 && item.status == PrintJobStatus.PRINTING) {
+                item.copy(status = PrintJobStatus.FAILED, statusDetail = message)
+            } else item
+        }
         _uiState.value = _uiState.value.copy(
             usbTransferInProgress = false,
             usbPrintProgressText = "Print failed · $message",
             usbTransferStatus = "Print failed: $message",
+            printHistory = updatedHistory,
         )
+        saveHistory(updatedHistory)
+    }
+
+    fun clearPrintHistory() {
+        val remaining = _uiState.value.printHistory.filter { it.status == PrintJobStatus.PRINTING }
+        _uiState.value = _uiState.value.copy(printHistory = remaining)
+        saveHistory(remaining)
+    }
+
+    private fun loadSavedHistory() {
+        val raw = historyPrefs.getString("items", null) ?: return
+        val loaded = runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.getJSONObject(i)
+                    val parsedStatus = runCatching {
+                        PrintJobStatus.valueOf(obj.getString("status"))
+                    }.getOrDefault(PrintJobStatus.PRINTED)
+                    val safeStatus = if (parsedStatus == PrintJobStatus.PRINTING) PrintJobStatus.CANCELLED else parsedStatus
+                    add(
+                        PrintHistoryItem(
+                            id = obj.getLong("id"),
+                            title = obj.getString("title"),
+                            paperSize = obj.getString("paperSize"),
+                            qualityLabel = obj.getString("qualityLabel"),
+                            copies = obj.getInt("copies"),
+                            timestampMillis = obj.getLong("timestampMillis"),
+                            status = safeStatus,
+                            statusDetail = obj.optString("statusDetail", ""),
+                            uriString = obj.optString("uriString", "").takeIf { it.isNotEmpty() },
+                            isPhoto = obj.optBoolean("isPhoto", false),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+        if (loaded.isNotEmpty()) {
+            _uiState.value = _uiState.value.copy(printHistory = loaded.take(30))
+        }
+    }
+
+    private fun saveHistory(items: List<PrintHistoryItem>) {
+        val array = JSONArray()
+        items.take(30).forEach { item ->
+            array.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("title", item.title)
+                    put("paperSize", item.paperSize)
+                    put("qualityLabel", item.qualityLabel)
+                    put("copies", item.copies)
+                    put("timestampMillis", item.timestampMillis)
+                    put("status", item.status.name)
+                    put("statusDetail", item.statusDetail)
+                    put("uriString", item.uriString ?: "")
+                    put("isPhoto", item.isPhoto)
+                },
+            )
+        }
+        historyPrefs.edit().putString("items", array.toString()).apply()
     }
 
     private fun startUsbPayload(

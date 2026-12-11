@@ -1,6 +1,7 @@
 package com.real.pocketprint
 
 import android.content.ContentResolver
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
@@ -41,6 +44,7 @@ import com.real.pocketprint.ui.idcard.IdCardScreen
 import com.real.pocketprint.ui.passport.PassportScreen
 import com.real.pocketprint.ui.print.PrintJobViewModel
 import com.real.pocketprint.ui.print.PrintPreviewScreen
+import com.real.pocketprint.ui.print.PrintQueueScreen
 import com.real.pocketprint.ui.print.PrintSource
 import com.real.pocketprint.ui.print.PrintOptions
 import com.real.pocketprint.ui.print.resolveSelectedPages
@@ -98,9 +102,11 @@ private fun fitUsbContentRect(
 class MainActivity : ComponentActivity() {
     private val printerDiscoveryViewModel: PrinterDiscoveryViewModel by viewModels()
     private var usbPrintJob: Job? = null
+    private var incomingPrintSource by mutableStateOf<PrintSource?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent)
         setContent {
             PocketPrintTheme {
                 val navController = rememberNavController()
@@ -118,6 +124,12 @@ class MainActivity : ComponentActivity() {
                 val showPrintPreview: (PrintSource) -> Unit = { source ->
                     selectedSource = source
                     navController.navigate("preview") { launchSingleTop = true }
+                }
+
+                LaunchedEffect(incomingPrintSource) {
+                    val source = incomingPrintSource ?: return@LaunchedEffect
+                    incomingPrintSource = null
+                    showPrintPreview(source)
                 }
 
                 val documentPicker = rememberLauncherForActivityResult(
@@ -191,6 +203,9 @@ class MainActivity : ComponentActivity() {
                             onPassportPrintClick = {
                                 navController.navigate("passport") { launchSingleTop = true }
                             },
+                            onPrintQueueClick = {
+                                navController.navigate("queue") { launchSingleTop = true }
+                            },
                             onIdCardPrintClick = {
                                 navController.navigate("id_card") { launchSingleTop = true }
                             },
@@ -243,6 +258,39 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     }
+                    composable("queue") {
+                        PrintQueueScreen(
+                            uiState = discoveryState,
+                            onBack = { navController.popBackStack() },
+                            onCancelActiveJob = {
+                                usbPrintJob?.cancel()
+                                discoveryViewModel.cancelUsbTestCapture()
+                            },
+                            onClearHistory = discoveryViewModel::clearPrintHistory,
+                            onReprintJob = { job ->
+                                val uri = job.uriString?.let(Uri::parse)
+                                val isReadable = uri != null && runCatching {
+                                    contentResolver.openInputStream(uri)?.use { true } ?: false
+                                }.getOrDefault(false)
+                                if (isReadable && uri != null) {
+                                    showPrintPreview(
+                                        PrintSource(
+                                            name = job.title,
+                                            uri = uri,
+                                            isPhoto = job.isPhoto,
+                                            defaultPaperSize = job.paperSize,
+                                        ),
+                                    )
+                                } else {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Original file is no longer accessible for reprint.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                        )
+                    }
                     composable("preview") {
                         val source = selectedSource
                         if (source != null) {
@@ -263,7 +311,15 @@ class MainActivity : ComponentActivity() {
                                     } else {
                                     val deviceId = discoveryState.usbDevices.firstOrNull()?.deviceId
                                     if (deviceId != null) {
-                                        discoveryViewModel.beginUsbPrint("Preparing ${options.copies} ${if (options.copies == 1) "copy" else "copies"}…")
+                                        discoveryViewModel.beginUsbPrint(
+                                            progressText = "Preparing ${options.copies} ${if (options.copies == 1) "copy" else "copies"}…",
+                                            title = printSource.name,
+                                            paperSize = options.paperSize,
+                                            qualityLabel = options.quality.name.lowercase().replace('_', ' '),
+                                            copies = options.copies,
+                                            uriString = printSource.uri?.toString(),
+                                            isPhoto = printSource.isPhoto,
+                                        )
                                         usbPrintJob?.cancel()
                                         usbPrintJob = lifecycleScope.launch(Dispatchers.IO) {
                                             var renderer: android.graphics.pdf.PdfRenderer? = null
@@ -365,7 +421,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 discoveryViewModel.finishUsbPrint("USB accepted ${pageCount * copies} page${if (pageCount * copies == 1) "" else "s"} for printing.")
                                             } catch (cancelled: CancellationException) {
-                                                discoveryViewModel.finishUsbPrint("Printing cancelled.")
+                                                discoveryViewModel.finishUsbPrint("Printing cancelled.", cancelled = true)
                                             } catch (failure: Exception) {
                                                 discoveryViewModel.failUsbPrint(failure.message ?: "Could not print this file over USB.")
                                             } finally {
@@ -402,6 +458,29 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val uri = when (intent.action) {
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            Intent.ACTION_VIEW -> intent.data
+            else -> null
+        } ?: return
+
+        val mimeType = intent.type ?: contentResolver.getType(uri)
+        val isImage = mimeType?.startsWith("image/") == true
+        incomingPrintSource = PrintSource(
+            name = contentResolver.displayName(uri),
+            uri = uri,
+            isPhoto = isImage,
+        )
     }
 
     override fun onStart() {

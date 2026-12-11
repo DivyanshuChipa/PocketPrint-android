@@ -98,11 +98,16 @@ fun HomeScreen(
     var showGeneratedUsbConfirmation by remember { mutableStateOf(false) }
     var generatedUsbDeviceToConfirm by remember { mutableStateOf<Int?>(null) }
     var showLogsDialog by remember { mutableStateOf(false) }
+    val queueSubtitle = when {
+        printerDiscoveryState.usbTransferInProgress -> "Printing…"
+        printerDiscoveryState.printHistory.isNotEmpty() -> "${printerDiscoveryState.printHistory.size} recent ${if (printerDiscoveryState.printHistory.size == 1) "job" else "jobs"}"
+        else -> "No active jobs"
+    }
     val actions = listOf(
         HomeAction("Print Document", "PDF, DOCX, TXT", Icons.Rounded.Description, onPrintDocumentClick),
         HomeAction("Print Photo", "JPG, PNG, HEIC", Icons.Rounded.Image, onPrintPhotoClick),
         HomeAction("Camera Scan", "Auto-crop & PDF", Icons.Rounded.DocumentScanner, onCameraScanClick),
-        HomeAction("Print Queue", "No active jobs", Icons.Rounded.Print, onPrintQueueClick),
+        HomeAction("Print Queue", queueSubtitle, Icons.Rounded.Print, onPrintQueueClick),
         HomeAction("Passport Print", "Passport-size photo sheet", Icons.Rounded.Badge, onPassportPrintClick),
         HomeAction("ID Card Print", "Front + back layout", Icons.Rounded.CreditCard, onIdCardPrintClick),
     )
