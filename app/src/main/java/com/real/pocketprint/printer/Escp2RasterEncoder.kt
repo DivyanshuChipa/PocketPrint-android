@@ -89,8 +89,8 @@ object Escp2RasterEncoder {
         return out.toByteArray()
     }
 
-    private fun horizontalResetFor(width: Int, multiplier: Int = 1): ByteArray {
-        val xOffset = PaperProfiles.fromRasterWidth(width).horizontalResetUnits * multiplier
+    private fun horizontalResetFor(width: Int, multiplier: Float = 1f): ByteArray {
+        val xOffset = (PaperProfiles.fromRasterWidth(width).horizontalResetUnits * multiplier).toInt()
         return byteArrayOf(
             0x0D.toByte(),
             0x1B, 0x28, 0x24, 0x04, 0x00,
@@ -235,7 +235,7 @@ object Escp2RasterEncoder {
             require(footerStart >= TEMPLATE_RASTER_OFFSET) { "The captured job template has no recognized page/job footer." }
             val footer = capturedTemplate.copyOfRange(footerStart + 1, capturedTemplate.size)
 
-            val photoWidth = width * 2
+            val photoWidth = width
             val photoHeight = originalHeight * 2
             val scaledBitmap = Bitmap.createScaledBitmap(bitmap, photoWidth, photoHeight, true)
             val rowBytes = (photoWidth * BITS_PER_PIXEL + 7) / 8
@@ -247,7 +247,7 @@ object Escp2RasterEncoder {
             scaledBitmap.getPixels(paddedPixels, 0, photoWidth, 0, 0, photoWidth, photoHeight)
             if (scaledBitmap !== bitmap) scaledBitmap.recycle()
 
-            val hReset = horizontalResetFor(width, multiplier = 2)
+            val hReset = horizontalResetFor(width, multiplier = 2.04f) //ider thoda her fer ker sakte ho mm acuracy lane keliye kis ai  horizontal mai baby
             val output = ByteArrayOutputStream()
             output.write(prepareTemplateHeader(capturedTemplate, width))
             output.write(RESOLUTION_PHOTO_ULTRA)
@@ -260,7 +260,7 @@ object Escp2RasterEncoder {
             val bandRows = 59
             var y = 0
             var stepToggle = false
-            while (y < photoHeight) {
+            while (y < photoHeight + 460) {
                 var writtenCount = 0
                 activeChannels.forEach { channel ->
                     val channelBaseY = y + channel.offsetDelta
