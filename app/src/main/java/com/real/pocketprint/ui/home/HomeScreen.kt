@@ -1,8 +1,16 @@
 package com.real.pocketprint.ui.home
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -92,6 +100,7 @@ fun HomeScreen(
     onSendUsbTestCapture: (Int) -> Unit = {},
     onSendUsbGeneratedTestPage: (Int) -> Unit = {},
     onCancelUsbTestCapture: () -> Unit = {},
+    developerModeEnabled: Boolean = false,
 ) {
     var showUsbCaptureConfirmation by remember { mutableStateOf(false) }
     var usbCaptureDeviceToConfirm by remember { mutableStateOf<Int?>(null) }
@@ -108,7 +117,7 @@ fun HomeScreen(
         HomeAction("Print Photo", "JPG, PNG, HEIC", Icons.Rounded.Image, onPrintPhotoClick),
         HomeAction("Camera Scan", "Auto-crop & PDF", Icons.Rounded.DocumentScanner, onCameraScanClick),
         HomeAction("Print Queue", queueSubtitle, Icons.Rounded.Print, onPrintQueueClick),
-        HomeAction("Passport Print", "Passport-size photo sheet", Icons.Rounded.Badge, onPassportPrintClick),
+        HomeAction("Passport Print", "4×6 / A6 photo grid", Icons.Rounded.Badge, onPassportPrintClick),
         HomeAction("ID Card Print", "Front + back layout", Icons.Rounded.CreditCard, onIdCardPrintClick),
     )
 
@@ -121,6 +130,7 @@ fun HomeScreen(
     ) {
         item {
             HomeHeader(
+                developerModeEnabled = developerModeEnabled,
                 onPrinterSettingsClick = onPrinterSettingsClick,
                 onShowLogsClick = { showLogsDialog = true },
             )
@@ -128,6 +138,7 @@ fun HomeScreen(
         item {
             PrinterStatusCard(
                 state = printerDiscoveryState,
+                developerModeEnabled = developerModeEnabled,
                 selectedTransport = selectedTransport,
                 onTransportSelected = onTransportSelected,
                 onScanWifiPrintersClick = onScanWifiPrintersClick,
@@ -256,28 +267,57 @@ fun HomeScreen(
 
 @Composable
 private fun HomeHeader(
+    developerModeEnabled: Boolean,
     onPrinterSettingsClick: () -> Unit,
     onShowLogsClick: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val appIconBitmap = remember(context.packageName) {
+        runCatching {
+            val drawable = context.packageManager.getApplicationIcon(context.packageName)
+            val size = 128
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(canvas)
+            bitmap.asImageBitmap()
+        }.getOrNull()
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(
-                modifier = Modifier.size(40.dp),
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("P", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (appIconBitmap != null) {
+                Image(
+                    bitmap = appIconBitmap,
+                    contentDescription = "Pocket Print",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                )
+            } else {
+                Surface(
+                    modifier = Modifier.size(40.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("P", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
             Spacer(Modifier.width(12.dp))
             Column {
-                Text("Pocket Print", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Pocket Print",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isSystemInDarkTheme()) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
+                )
                 Text(
                     "USB OTG · Wi-Fi IPP",
                     style = MaterialTheme.typography.bodySmall,
@@ -286,15 +326,17 @@ private fun HomeHeader(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(
-                onClick = onShowLogsClick,
-                modifier = Modifier.size(40.dp),
-                shape = CircleShape,
-                color = surfaceLowColor(),
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.List, contentDescription = "Debug logs")
+            if (developerModeEnabled) {
+                Surface(
+                    onClick = onShowLogsClick,
+                    modifier = Modifier.size(40.dp),
+                    shape = CircleShape,
+                    color = surfaceLowColor(),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.List, contentDescription = "Debug logs")
+                    }
                 }
             }
             Surface(
@@ -315,6 +357,7 @@ private fun HomeHeader(
 @Composable
 private fun PrinterStatusCard(
     state: PrinterDiscoveryUiState,
+    developerModeEnabled: Boolean,
     selectedTransport: String,
     onTransportSelected: (String) -> Unit,
     onScanWifiPrintersClick: () -> Unit,
@@ -406,7 +449,11 @@ private fun PrinterStatusCard(
             }
             when (selectedTransport) {
                 "USB OTG" -> {
-                    Text("USB OTG diagnostics", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (developerModeEnabled) {
+                        Text("USB OTG diagnostics", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Spacer(Modifier.height(6.dp))
+                    }
                     if (state.usbDevices.isEmpty()) {
                         Text("No USB device detected", style = MaterialTheme.typography.bodyMedium)
                     } else {
@@ -414,6 +461,7 @@ private fun PrinterStatusCard(
                             state.usbDevices.forEach { device ->
                                 UsbDeviceSummary(
                                     device = device,
+                                    developerModeEnabled = developerModeEnabled,
                                     onRetryUsbPermission = onRetryUsbPermission,
                                     transferState = state,
                                     onRequestSendCapture = onRequestSendCapture,
@@ -493,6 +541,7 @@ private fun PrinterStatusCard(
 @Composable
 private fun UsbDeviceSummary(
     device: UsbDeviceDetails,
+    developerModeEnabled: Boolean,
     onRetryUsbPermission: (Int) -> Unit,
     transferState: PrinterDiscoveryUiState,
     onRequestSendCapture: (Int) -> Unit,
@@ -516,68 +565,70 @@ private fun UsbDeviceSummary(
             }
         }
         Text(
-            if (device.hasPrinterClass) "Printer-class USB device" else "USB device · printer class not declared",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            "${device.manufacturerName?.takeIf { it.isNotBlank() } ?: "Manufacturer unavailable"} · VID ${device.vendorId} · PID ${device.productId} · Device ${device.deviceClass.hexByte()}/${device.deviceSubClass.hexByte()}/${device.deviceProtocol.hexByte()}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
             when {
-                !device.hasPrinterClass -> "Printer class not declared · no USB permission requested"
+                !device.hasPrinterClass -> "USB device · printer class not declared"
                 device.permissionDenied -> "USB permission denied"
-                device.hasUsbPermission -> "USB permission granted"
+                device.hasUsbPermission -> "Ready to print over USB"
                 else -> "Waiting for USB permission…"
             },
             style = MaterialTheme.typography.labelSmall,
             color = if (device.permissionDenied) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
         )
-        device.interfaces.forEach { usbInterface ->
+        if (developerModeEnabled) {
             Text(
-                "Interface ${usbInterface.interfaceNumber} · class ${usbInterface.interfaceClass.hexByte()} · subclass ${usbInterface.interfaceSubClass.hexByte()} · protocol ${usbInterface.interfaceProtocol.hexByte()}${if (usbInterface.isIppOverUsb) " · IPP-over-USB candidate" else ""}",
+                if (device.hasPrinterClass) "Printer-class USB device" else "USB device · printer class not declared",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "${device.manufacturerName?.takeIf { it.isNotBlank() } ?: "Manufacturer unavailable"} · VID ${device.vendorId} · PID ${device.productId} · Device ${device.deviceClass.hexByte()}/${device.deviceSubClass.hexByte()}/${device.deviceProtocol.hexByte()}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            usbInterface.endpoints.forEach { endpoint ->
-                val transfer = when (endpoint.transferType) {
-                    2 -> "bulk"
-                    3 -> "interrupt"
-                    1 -> "isochronous"
-                    else -> "control"
-                }
-                val direction = if (endpoint.direction == 128) "IN" else "OUT"
+            device.interfaces.forEach { usbInterface ->
                 Text(
-                    "Endpoint 0x${endpoint.address.toString(16).uppercase().padStart(2, '0')} · $transfer $direction · max packet ${endpoint.maxPacketSize}",
+                    "Interface ${usbInterface.interfaceNumber} · class ${usbInterface.interfaceClass.hexByte()} · subclass ${usbInterface.interfaceSubClass.hexByte()} · protocol ${usbInterface.interfaceProtocol.hexByte()}${if (usbInterface.isIppOverUsb) " · IPP-over-USB candidate" else ""}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-            usbInterface.claimCheck?.let { result ->
-                Text(result, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (supportsBundledCapture && hasBulkOutPrinterEndpoint && device.hasUsbPermission) {
-            if (transferringThisDevice) {
-                Button(onClick = onCancelUsbTestCapture, modifier = Modifier.fillMaxWidth()) {
-                    Text("Cancel USB transfer")
+                usbInterface.endpoints.forEach { endpoint ->
+                    val transfer = when (endpoint.transferType) {
+                        2 -> "bulk"
+                        3 -> "interrupt"
+                        1 -> "isochronous"
+                        else -> "control"
+                    }
+                    val direction = if (endpoint.direction == 128) "IN" else "OUT"
+                    Text(
+                        "Endpoint 0x${endpoint.address.toString(16).uppercase().padStart(2, '0')} · $transfer $direction · max packet ${endpoint.maxPacketSize}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-            } else {
-                OutlinedButton(
-                    onClick = { onRequestSendCapture(device.deviceId) },
-                    enabled = !transferState.usbTransferInProgress,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Send captured USB test page")
+                usbInterface.claimCheck?.let { result ->
+                    Text(result, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                OutlinedButton(
-                    onClick = { onRequestGeneratedTest(device.deviceId) },
-                    enabled = !transferState.usbTransferInProgress,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Try generated color-bar test")
+            }
+            if (supportsBundledCapture && hasBulkOutPrinterEndpoint && device.hasUsbPermission) {
+                if (transferringThisDevice) {
+                    Button(onClick = onCancelUsbTestCapture, modifier = Modifier.fillMaxWidth()) {
+                        Text("Cancel USB transfer")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { onRequestSendCapture(device.deviceId) },
+                        enabled = !transferState.usbTransferInProgress,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Send captured USB test page")
+                    }
+                    OutlinedButton(
+                        onClick = { onRequestGeneratedTest(device.deviceId) },
+                        enabled = !transferState.usbTransferInProgress,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Try generated color-bar test")
+                    }
                 }
             }
         }
@@ -642,27 +693,33 @@ private fun OfflineNote() {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
+        color = surfaceLowColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(Icons.Rounded.OfflineBolt, contentDescription = null, modifier = Modifier.size(20.dp))
-            Text("Offline printing · No cloud required", style = MaterialTheme.typography.labelLarge)
+            Icon(
+                Icons.Rounded.OfflineBolt,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Text("Native printing for shops & homes", style = MaterialTheme.typography.labelLarge)
         }
     }
 }
 
 @Composable
 private fun surfaceLowColor(): Color =
-    if (isSystemInDarkTheme()) Color(0xFF1A1B23) else SurfaceLow
+    if (isSystemInDarkTheme()) Color(0xFF1E222D) else SurfaceLow
 
 @Composable
 private fun surfaceLowestColor(): Color =
-    if (isSystemInDarkTheme()) Color(0xFF0C0E16) else SurfaceLowest
+    if (isSystemInDarkTheme()) Color(0xFF181B24) else SurfaceLowest
 
 @Composable
 private fun primarySoftColor(): Color =

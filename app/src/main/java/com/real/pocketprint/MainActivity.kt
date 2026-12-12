@@ -45,6 +45,7 @@ import com.real.pocketprint.ui.passport.PassportScreen
 import com.real.pocketprint.ui.print.PrintJobViewModel
 import com.real.pocketprint.ui.print.PrintPreviewScreen
 import com.real.pocketprint.ui.print.PrintQueueScreen
+import com.real.pocketprint.ui.settings.SettingsScreen
 import com.real.pocketprint.ui.print.PrintSource
 import com.real.pocketprint.ui.print.PrintOptions
 import com.real.pocketprint.ui.print.resolveSelectedPages
@@ -54,6 +55,7 @@ import com.real.pocketprint.printer.PrintQuality
 import com.real.pocketprint.printer.PaperProfiles
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.ui.theme.PocketPrintTheme
+import com.real.pocketprint.util.SettingsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -112,6 +114,8 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val discoveryViewModel = printerDiscoveryViewModel
                 val discoveryState by discoveryViewModel.uiState.collectAsState()
+                val settingsManager = remember { SettingsManager(applicationContext) }
+                val developerModeEnabled by settingsManager.developerModeEnabled.collectAsState()
                 var selectedSource by remember { mutableStateOf<PrintSource?>(null) }
                 var selectedWifiPrinter by remember { mutableStateOf<WifiPrinterDetails?>(null) }
                 var selectedTransport by rememberSaveable { mutableStateOf("USB OTG") }
@@ -174,6 +178,9 @@ class MainActivity : ComponentActivity() {
                 ) {
                     composable("home") {
                         HomeScreen(
+                            onPrinterSettingsClick = {
+                                navController.navigate("settings") { launchSingleTop = true }
+                            },
                             onPrintDocumentClick = {
                                 documentPicker.launch(
                                     arrayOf("application/pdf"),
@@ -218,6 +225,7 @@ class MainActivity : ComponentActivity() {
                             onSendUsbTestCapture = discoveryViewModel::sendUsbTestCapture,
                             onSendUsbGeneratedTestPage = discoveryViewModel::sendUsbGeneratedTestPage,
                             onCancelUsbTestCapture = discoveryViewModel::cancelUsbTestCapture,
+                            developerModeEnabled = developerModeEnabled,
                             onScanWifiPrintersClick = {
                                 if (Build.VERSION.SDK_INT >= 37 &&
                                     checkSelfPermission(PrinterDiscoveryViewModel.ACCESS_LOCAL_NETWORK_PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -227,6 +235,13 @@ class MainActivity : ComponentActivity() {
                                     discoveryViewModel.startWifiDiscovery()
                                 }
                             },
+                        )
+                    }
+                    composable("settings") {
+                        SettingsScreen(
+                            developerModeEnabled = developerModeEnabled,
+                            onDeveloperModeChanged = settingsManager::setDeveloperModeEnabled,
+                            onBack = { navController.popBackStack() },
                         )
                     }
                     composable("passport") {
