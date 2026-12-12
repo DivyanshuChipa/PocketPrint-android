@@ -251,6 +251,18 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
+    fun sendHpM1005TestCapture(deviceId: Int) {
+        startUsbPayload(
+            deviceId = deviceId,
+            jobDescription = "HP M1005 test capture",
+            statusName = HP_M1005_TEST_ASSET,
+            expectedVendorId = HP_M1005_VENDOR_ID,
+            expectedProductId = HP_M1005_PRODUCT_ID,
+        ) {
+            appContext.assets.open(HP_M1005_TEST_ASSET).use { it.readBytes() }
+        }
+    }
+
     fun sendUsbGeneratedTestPage(deviceId: Int) {
         startUsbPayload(deviceId, "generated color-bar test", "generated color bars") {
             val template = appContext.assets.open(Escp2RasterEncoder.TEMPLATE_ASSET).use { it.readBytes() }
@@ -264,7 +276,13 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
     }
 
     suspend fun sendEncodedPayload(deviceId: Int, payload: ByteArray, jobName: String) {
-        val transfer = startUsbPayload(deviceId, jobName, jobName) {
+        val transfer = startUsbPayload(
+            deviceId = deviceId,
+            jobDescription = jobName,
+            statusName = jobName,
+            expectedVendorId = null,
+            expectedProductId = null,
+        ) {
             payload
         }
         transfer?.join() ?: error(_uiState.value.usbTransferStatus ?: "Could not start USB transfer.")
@@ -417,6 +435,8 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         deviceId: Int,
         jobDescription: String,
         statusName: String,
+        expectedVendorId: Int? = CAPTURE_VENDOR_ID,
+        expectedProductId: Int? = CAPTURE_PRODUCT_ID,
         payloadFactory: suspend () -> ByteArray,
     ): Job? {
         if (usbTransferJob?.isActive == true) return null
@@ -426,8 +446,12 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
             refreshUsbDevices(requestPermissions = false)
             return null
         }
-        if (device.vendorId != CAPTURE_VENDOR_ID || device.productId != CAPTURE_PRODUCT_ID) {
-            _uiState.value = _uiState.value.copy(usbTransferStatus = "USB test pages are only enabled for EPSON VID 0x04B8 / PID 0x1188.")
+        if (expectedVendorId != null && expectedProductId != null &&
+            (device.vendorId != expectedVendorId || device.productId != expectedProductId)
+        ) {
+            _uiState.value = _uiState.value.copy(
+                usbTransferStatus = "This USB capture is only for VID 0x${expectedVendorId.toString(16).uppercase()} / PID 0x${expectedProductId.toString(16).uppercase()}.",
+            )
             return null
         }
         if (!usbManager.hasPermission(device)) {
@@ -481,6 +505,7 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
                 }
                 AppLogger.log("USB", "Interface ${printerInterface.id} claimed successfully.")
                 claimed = printerInterface
+                checkPrinterPortStatus(connection!!, printerInterface.id)
                 var sent = 0L
                 var attempts = 0
                 var chunkIndex = 0
@@ -492,9 +517,6 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
                     val chunkStart = System.currentTimeMillis()
                     while (written <= 0) {
                         coroutineContext.ensureActive()
-                        if (chunkIndex % 16 == 0 || attempts > 0) {
-                            checkPrinterPortStatus(connection!!, printerInterface.id)
-                        }
                         written = connection!!.bulkTransfer(outEndpoint, payload, offset, requestLength, USB_BULK_TIMEOUT_MS)
                         if (written > 0) {
                             attempts = 0
@@ -821,7 +843,10 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         private const val USB_PORT_STATUS_NO_ERROR = 0x08
         private const val CAPTURE_VENDOR_ID = 0x04B8
         private const val CAPTURE_PRODUCT_ID = 0x1188
+        private const val HP_M1005_VENDOR_ID = 0x03F0
+        private const val HP_M1005_PRODUCT_ID = 0x3B17
         private const val TEST_CAPTURE_ASSET = "l3215_test.prn"
+        private const val HP_M1005_TEST_ASSET = "hp_m1005_test.prn"
         private const val USB_WRITE_CHUNK_SIZE = 16384
         private const val USB_BULK_TIMEOUT_MS = 5000
     }

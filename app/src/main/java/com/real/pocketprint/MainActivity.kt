@@ -51,6 +51,7 @@ import com.real.pocketprint.ui.print.PrintOptions
 import com.real.pocketprint.ui.print.resolveSelectedPages
 import com.real.pocketprint.printer.PrinterDiscoveryViewModel
 import com.real.pocketprint.printer.Escp2RasterEncoder
+import com.real.pocketprint.printer.XqxRasterEncoder
 import com.real.pocketprint.printer.PrintQuality
 import com.real.pocketprint.printer.PaperProfiles
 import com.real.pocketprint.printer.WifiPrinterDetails
@@ -75,10 +76,11 @@ private fun fitUsbContentRect(
     targetWidth: Int,
     targetHeight: Int,
     options: PrintOptions,
+    dpi: Float = 360f,
+    isDraftVerticalHalf: Boolean = options.quality == PrintQuality.DRAFT,
 ): RectF {
-    val isDraft = options.quality == PrintQuality.DRAFT
-    val virtualHeight = if (isDraft) targetHeight * 2f else targetHeight.toFloat()
-    val pixelsPerMm = 360f / 25.4f
+    val virtualHeight = if (isDraftVerticalHalf) targetHeight * 2f else targetHeight.toFloat()
+    val pixelsPerMm = dpi / 25.4f
     val safeLeft = options.marginLeftMm * pixelsPerMm
     val safeTop = options.marginTopMm * pixelsPerMm
     val safeRight = targetWidth - options.marginRightMm * pixelsPerMm
@@ -92,7 +94,7 @@ private fun fitUsbContentRect(
     val contentHeight = sourceHeight * scale
     val virtualLeft = safeLeft + (safeWidth - contentWidth) / 2f
     val virtualTop = safeTop + (safeHeight - contentHeight) / 2f
-    val outputVerticalScale = if (isDraft) 0.5f else 1f
+    val outputVerticalScale = if (isDraftVerticalHalf) 0.5f else 1f
     return RectF(
         virtualLeft,
         virtualTop * outputVerticalScale,
@@ -223,6 +225,7 @@ class MainActivity : ComponentActivity() {
                             selectedTransport = selectedTransport,
                             onTransportSelected = { selectedTransport = it },
                             onSendUsbTestCapture = discoveryViewModel::sendUsbTestCapture,
+                            onSendHpM1005TestCapture = discoveryViewModel::sendHpM1005TestCapture,
                             onSendUsbGeneratedTestPage = discoveryViewModel::sendUsbGeneratedTestPage,
                             onCancelUsbTestCapture = discoveryViewModel::cancelUsbTestCapture,
                             developerModeEnabled = developerModeEnabled,
@@ -324,7 +327,10 @@ class MainActivity : ComponentActivity() {
                                     if (!options.hasValidUsbContentArea()) {
                                         discoveryViewModel.failUsbPrint("Margins must leave at least 20 mm of printable content in both directions.")
                                     } else {
-                                    val deviceId = discoveryState.usbDevices.firstOrNull()?.deviceId
+                                    val usbDevice = discoveryState.usbDevices.firstOrNull { it.hasPrinterClass }
+                                        ?: discoveryState.usbDevices.firstOrNull()
+                                    val deviceId = usbDevice?.deviceId
+                                    val isHpM1005 = usbDevice?.vendorId == "0x03F0" && usbDevice.productId == "0x3B17"
                                     if (deviceId != null) {
                                         discoveryViewModel.beginUsbPrint(
                                             progressText = "Preparing ${options.copies} ${if (options.copies == 1) "copy" else "copies"}…",
@@ -355,13 +361,23 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 val copies = options.copies.coerceIn(1, 99)
                                                 val paperProfile = PaperProfiles.fromLabel(options.paperSize)
-                                                val targetWidth = paperProfile.rasterWidthPx
-                                                val targetHeight = if (options.quality == PrintQuality.DRAFT) {
+                                                val targetWidth = if (isHpM1005) {
+                                                    XqxRasterEncoder.A4_WIDTH_PX
+                                                } else {
+                                                    paperProfile.rasterWidthPx
+                                                }
+                                                val targetHeight = if (isHpM1005) {
+                                                    XqxRasterEncoder.A4_HEIGHT_PX
+                                                } else if (options.quality == PrintQuality.DRAFT) {
                                                     paperProfile.draftRasterHeightPx
                                                 } else {
                                                     paperProfile.standardRasterHeightPx
                                                 }
-                                                val template = assets.open(Escp2RasterEncoder.TEMPLATE_ASSET).use { it.readBytes() }
+                                                val template = if (isHpM1005) {
+                                                    ByteArray(0)
+                                                } else {
+                                                    assets.open(Escp2RasterEncoder.TEMPLATE_ASSET).use { it.readBytes() }
+                                                }
 
                                                 for (copyIndex in 0 until copies) {
                                                     selectedPages.forEachIndexed { selectedPos, pageIndex ->
@@ -377,9 +393,11 @@ class MainActivity : ComponentActivity() {
                                                                     Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
                                                                     val srcW = if (options.isLandscape) page.height else page.width
                                                                     val srcH = if (options.isLandscape) page.width else page.height
-                                                                    val fitted = fitUsbContentRect(srcW, srcH, targetWidth, targetHeight, options)
+                                                                    val dpi = if (isHpM1005) 600f else 360f
+                                                                    val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
+                                                                    val fitted = fitUsbContentRect(srcW, srcH, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
                                                                     val scaleX = fitted.width() / srcW
-                                                                    val scaleY = if (options.quality == PrintQuality.DRAFT) scaleX * 0.5f else scaleX
+                                                                    val scaleY = if (isDraftHalf) scaleX * 0.5f else scaleX
                                                                     val matrix = Matrix().apply {
                                                                         setScale(scaleX, scaleY)
                                                                         if (options.isLandscape) {
@@ -408,7 +426,9 @@ class MainActivity : ComponentActivity() {
                                                                 try {
                                                                     val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                     val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val fitted = fitUsbContentRect(original.width, original.height, targetWidth, targetHeight, options)
+                                                                    val dpi = if (isHpM1005) 600f else 360f
+                                                                    val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
+                                                                    val fitted = fitUsbContentRect(original.width, original.height, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
                                                                     canvas.drawBitmap(original, null, fitted, null)
                                                                     output
                                                                 } finally { original.recycle() }
@@ -420,7 +440,9 @@ class MainActivity : ComponentActivity() {
                                                                 try {
                                                                     val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                     val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val fitted = fitUsbContentRect(bars.width, bars.height, targetWidth, targetHeight, options)
+                                                                    val dpi = if (isHpM1005) 600f else 360f
+                                                                    val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
+                                                                    val fitted = fitUsbContentRect(bars.width, bars.height, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
                                                                     canvas.drawBitmap(bars, null, fitted, null)
                                                                     output
                                                                 } finally { bars.recycle() }
@@ -428,7 +450,11 @@ class MainActivity : ComponentActivity() {
                                                         }
                                                         try {
                                                             val encoded = withContext(Dispatchers.Default) {
-                                                                Escp2RasterEncoder.encodeFullPage(bitmap, template, options.isColor, options.quality)
+                                                                if (isHpM1005) {
+                                                                    XqxRasterEncoder.encodeFullPage(bitmap)
+                                                                } else {
+                                                                    Escp2RasterEncoder.encodeFullPage(bitmap, template, options.isColor, options.quality)
+                                                                }
                                                             }
                                                             discoveryViewModel.sendEncodedPayload(deviceId, encoded, "${printSource.name} · page ${pageIndex + 1}")
                                                         } finally { bitmap.recycle() }

@@ -98,6 +98,7 @@ fun HomeScreen(
     selectedTransport: String = "USB OTG",
     onTransportSelected: (String) -> Unit = {},
     onSendUsbTestCapture: (Int) -> Unit = {},
+    onSendHpM1005TestCapture: (Int) -> Unit = {},
     onSendUsbGeneratedTestPage: (Int) -> Unit = {},
     onCancelUsbTestCapture: () -> Unit = {},
     developerModeEnabled: Boolean = false,
@@ -146,6 +147,7 @@ fun HomeScreen(
                 onWifiPrinterClick = onWifiPrinterClick,
                 onRetryUsbPermission = onRetryUsbPermission,
                 onSendUsbTestCapture = onSendUsbTestCapture,
+                onSendHpM1005TestCapture = onSendHpM1005TestCapture,
                 onSendUsbGeneratedTestPage = onSendUsbGeneratedTestPage,
                 onCancelUsbTestCapture = onCancelUsbTestCapture,
                 onRequestSendCapture = { deviceId ->
@@ -365,6 +367,7 @@ private fun PrinterStatusCard(
     onWifiPrinterClick: (WifiPrinterDetails) -> Unit,
     onRetryUsbPermission: (Int) -> Unit,
     onSendUsbTestCapture: (Int) -> Unit,
+    onSendHpM1005TestCapture: (Int) -> Unit,
     onSendUsbGeneratedTestPage: (Int) -> Unit,
     onCancelUsbTestCapture: () -> Unit,
     onRequestSendCapture: (Int) -> Unit,
@@ -465,6 +468,7 @@ private fun PrinterStatusCard(
                                     onRetryUsbPermission = onRetryUsbPermission,
                                     transferState = state,
                                     onRequestSendCapture = onRequestSendCapture,
+                                    onSendHpM1005TestCapture = onSendHpM1005TestCapture,
                                     onCancelUsbTestCapture = onCancelUsbTestCapture,
                                     onRequestGeneratedTest = onRequestGeneratedTest,
                                 )
@@ -545,6 +549,7 @@ private fun UsbDeviceSummary(
     onRetryUsbPermission: (Int) -> Unit,
     transferState: PrinterDiscoveryUiState,
     onRequestSendCapture: (Int) -> Unit,
+    onSendHpM1005TestCapture: (Int) -> Unit,
     onCancelUsbTestCapture: () -> Unit,
     onRequestGeneratedTest: (Int) -> Unit,
 ) {
@@ -553,6 +558,7 @@ private fun UsbDeviceSummary(
             iface.endpoints.any { endpoint -> endpoint.transferType == 2 && endpoint.direction == 0 }
     }
     val supportsBundledCapture = device.vendorId == "0x04B8" && device.productId == "0x1188"
+    val isHpM1005 = device.vendorId == "0x03F0" && device.productId == "0x3B17"
     val transferringThisDevice = transferState.usbTransferInProgress && transferState.usbTransferDeviceId == device.deviceId
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
@@ -628,6 +634,20 @@ private fun UsbDeviceSummary(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Try generated color-bar test")
+                    }
+                }
+            } else if (isHpM1005 && hasBulkOutPrinterEndpoint && device.hasUsbPermission) {
+                if (transferringThisDevice) {
+                    Button(onClick = onCancelUsbTestCapture, modifier = Modifier.fillMaxWidth()) {
+                        Text("Cancel USB transfer")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { onSendHpM1005TestCapture(device.deviceId) },
+                        enabled = !transferState.usbTransferInProgress,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Send HP M1005 test capture")
                     }
                 }
             }

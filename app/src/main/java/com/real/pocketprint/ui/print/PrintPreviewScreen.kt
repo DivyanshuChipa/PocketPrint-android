@@ -182,6 +182,10 @@ fun PrintPreviewScreen(
     var customPageRange by rememberSaveable(source.name) { mutableStateOf("") }
     var showProgress by rememberSaveable(source.name) { mutableStateOf(false) }
     var showUsbProgress by rememberSaveable(source.name) { mutableStateOf(false) }
+    val isHpM1005 = selectedTransport == "USB OTG" &&
+        usbPrintState.usbDevices.any { it.vendorId == "0x03F0" && it.productId == "0x3B17" }
+    val effectivePaperSize = if (isHpM1005) "A4" else paperSize
+    val effectiveColorMode = if (isHpM1005) false else colorMode
     val isPdfSource = !source.isPhoto && source.uri != null
     val resolvedPdfPages = if (isPdfSource && pdfPageCount > 0) {
         resolveSelectedPages(pageRangeMode, customPageRange, pdfPageCount)
@@ -191,9 +195,9 @@ fun PrintPreviewScreen(
     val isPageRangeValid = !isPdfSource || pdfPageCount == 0 || resolvedPdfPages != null
     val printOptions = PrintOptions(
         copies = copies,
-        isColor = colorMode,
-        paperSize = paperSize,
-        quality = quality,
+        isColor = effectiveColorMode,
+        paperSize = effectivePaperSize,
+        quality = if (isHpM1005) PrintQuality.STANDARD else quality,
         isLandscape = isLandscape,
         pageRangeMode = pageRangeMode,
         customPageRange = customPageRange,
@@ -207,7 +211,18 @@ fun PrintPreviewScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Print Preview") },
+                title = {
+                    Column {
+                        Text("Print Preview")
+                        if (isHpM1005) {
+                            Text(
+                                "HP LaserJet M1005 · Monochrome 600 DPI",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.Rounded.ArrowBack, contentDescription = "Back")
@@ -291,7 +306,7 @@ fun PrintPreviewScreen(
                 modifier = Modifier.fillMaxWidth().height(300.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                val paperProfile = PaperProfiles.fromLabel(paperSize)
+                val paperProfile = PaperProfiles.fromLabel(effectivePaperSize)
                 val pageWidthMm = if (isLandscape) paperProfile.paperHeightMm else paperProfile.paperWidthMm
                 val pageHeightMm = if (isLandscape) paperProfile.paperWidthMm else paperProfile.paperHeightMm
                 val aspectRatio = pageWidthMm / pageHeightMm
@@ -383,11 +398,19 @@ fun PrintPreviewScreen(
                     onCustomRangeChange = { customPageRange = it },
                 )
             }
-            ColorModeControl(colorMode = colorMode, onColorModeChange = { colorMode = it })
-            QualityControl(selected = quality, onSelected = { quality = it })
-            PaperSizeControl(selected = paperSize, onSelected = { paperSize = it })
+            if (isHpM1005) {
+                Text(
+                    "HP LaserJet M1005 · Monochrome 600 DPI · A4",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                ColorModeControl(colorMode = colorMode, onColorModeChange = { colorMode = it })
+                QualityControl(selected = quality, onSelected = { quality = it })
+                PaperSizeControl(selected = paperSize, onSelected = { paperSize = it })
+            }
             OrientationControl(isLandscape = isLandscape, onSelected = { isLandscape = it })
-            if (!PaperProfiles.fromLabel(paperSize).hardwareValidated) {
+            if (!isHpM1005 && !PaperProfiles.fromLabel(effectivePaperSize).hardwareValidated) {
                 Text(
                     "A6 USB alignment is an initial profile; verify with a test print.",
                     style = MaterialTheme.typography.bodySmall,
