@@ -9,8 +9,12 @@ import java.io.ByteArrayOutputStream
  * for HP LaserJet M1005 MFP (VID 0x03F0, PID 0x3B17).
  */
 object XqxRasterEncoder {
+    // App-side page canvas at the logical 600 dpi width used by the preview renderer.
     const val A4_WIDTH_PX = 4736
     const val A4_HEIGHT_PX = 6700
+    // The captured M1005 profile stores two raster bits per logical video pixel.
+    private const val A4_RASTER_WIDTH_PX = 9472
+    private const val A4_RASTER_HEIGHT_PX = 6824
     private const val STRIPE_LINES = 128
     // foo2xqx caps each XQX JBIG record at 64 KiB; larger records can confuse the M1005.
     private const val MAX_JBIG_RECORD_BYTES = 65_536
@@ -28,7 +32,12 @@ object XqxRasterEncoder {
             if (scaled !== bitmap) scaled.recycle()
         }
 
-        val jbigPayload = encodeJbig1(packedPbm, A4_WIDTH_PX, A4_HEIGHT_PX, STRIPE_LINES)
+        val jbigPayload = encodeJbig1(
+            packedPbm,
+            A4_RASTER_WIDTH_PX,
+            A4_RASTER_HEIGHT_PX,
+            STRIPE_LINES,
+        )
 
         val out = ByteArrayOutputStream(jbigPayload.size + 512)
         // Magic: ",XQX"
@@ -52,22 +61,23 @@ object XqxRasterEncoder {
         writeXqxItem(out, 0x20000000, 1)
         writeXqxItem(out, 0x20000001, 9) // DMPAPER_A4
         writeXqxItem(out, 0x20000007, copies.coerceIn(1, 99))
-        writeXqxItem(out, 0x2000000D, A4_WIDTH_PX)
-        writeXqxItem(out, 0x2000000E, A4_HEIGHT_PX)
+        writeXqxItem(out, 0x2000000D, A4_RASTER_WIDTH_PX)
+        writeXqxItem(out, 0x2000000E, A4_RASTER_HEIGHT_PX)
         writeXqxItem(out, 0x20000008, 600) // X DPI
         writeXqxItem(out, 0x20000009, 600) // Y DPI
         writeXqxItem(out, 0x20000006, 7)
         writeXqxItem(out, 0x2000000F, A4_WIDTH_PX)
-        writeXqxItem(out, 0x20000010, A4_HEIGHT_PX)
+        writeXqxItem(out, 0x20000010, A4_RASTER_HEIGHT_PX)
         writeXqxItem(out, 0x2000000A, 2)
         writeXqxItem(out, 0x80000001.toInt(), 0xDEADBEEF.toInt())
 
-        val bih = createBih(A4_WIDTH_PX, A4_HEIGHT_PX)
+        val bih = createBih(A4_RASTER_WIDTH_PX, A4_RASTER_HEIGHT_PX)
         var payloadOffset = 0
         var firstRecord = true
         while (payloadOffset < jbigPayload.size) {
             val recordLength = minOf(MAX_JBIG_RECORD_BYTES, jbigPayload.size - payloadOffset)
-            writeJbigPlaneHeader(out, firstRecord, bih)
+            val lastRecord = payloadOffset + recordLength == jbigPayload.size
+            writeJbigPlaneHeader(out, firstRecord, lastRecord, bih)
 
             // JBIG_BID (type = 7, raw length + this record's payload).
             out.write(be32(7))
@@ -101,19 +111,26 @@ object XqxRasterEncoder {
         write(be32(width))
         write(be32(height))
         write(be32(STRIPE_LINES))
-        write(byteArrayOf(0x00, 0x00, 0x03, 0x00)) // mx=0, my=0, order=3, options=0
+        write(byteArrayOf(0x10, 0x00, 0x03, 0x5C)) // mx=16, my=0, order=3, options=0x5C (LRLTWO|TPBON)
     }.toByteArray()
 
     private fun writeJbigPlaneHeader(
         out: ByteArrayOutputStream,
         firstRecord: Boolean,
+        lastRecord: Boolean,
         bih: ByteArray,
     ) {
-        // START_PLANE (type=5). First record carries the 20-byte BIH;
-        // continuation records use foo2xqx's continuation marker.
+        // Match the Windows M1005 capture: middle data records have 3 items;
+        // only the final continuation record carries the 0x40000003 marker.
         out.write(be32(5))
-        out.write(be32(4))
-        writeXqxItem(out, 0x80000000.toInt(), if (firstRecord) 0x40 else 0x30)
+        val itemCount = if (firstRecord || lastRecord) 4 else 3
+        val headerLength = when {
+            firstRecord -> 0x40
+            lastRecord -> 0x30
+            else -> 0x24
+        }
+        out.write(be32(itemCount))
+        writeXqxItem(out, 0x80000000.toInt(), headerLength)
         if (firstRecord) {
             out.write(be32(0x40000002))
             out.write(be32(bih.size))
@@ -121,7 +138,7 @@ object XqxRasterEncoder {
             writeXqxItem(out, 0x40000000, 0)
         } else {
             writeXqxItem(out, 0x40000000, 0)
-            writeXqxItem(out, 0x40000003, 1)
+            if (lastRecord) writeXqxItem(out, 0x40000003, 1)
         }
         writeXqxItem(out, 0x80000001.toInt(), 0xDEADBEEF.toInt())
     }
@@ -136,16 +153,19 @@ object XqxRasterEncoder {
     private fun bitmapTo1BitDithered(bitmap: Bitmap): ByteArray {
         val w = bitmap.width
         val h = bitmap.height
-        val rowBytes = (w + 7) / 8
+        val rasterWidth = A4_RASTER_WIDTH_PX
+        val rasterHeight = A4_RASTER_HEIGHT_PX
+        val rowBytes = (rasterWidth + 7) / 8
+        val verticalOffset = ((rasterHeight - h) / 2).coerceAtLeast(0)
         val pixels = IntArray(w)
         var errCurr = FloatArray(w)
         var errNext = FloatArray(w)
-        val packed = ByteArray(rowBytes * h)
+        val packed = ByteArray(rowBytes * rasterHeight)
 
         for (y in 0 until h) {
             bitmap.getPixels(pixels, 0, w, 0, y, w, 1)
             errNext.fill(0f)
-            val rowOffset = y * rowBytes
+            val rowOffset = (y + verticalOffset) * rowBytes
             for (x in 0 until w) {
                 val px = pixels[x]
                 val lum = 0.299f * Color.red(px) + 0.587f * Color.green(px) + 0.114f * Color.blue(px)
@@ -153,8 +173,10 @@ object XqxRasterEncoder {
                 val isBlack = darkness >= 127.5f
                 val quantError = darkness - if (isBlack) 255f else 0f
                 if (isBlack) {
-                    val byteIdx = rowOffset + (x ushr 3)
-                    packed[byteIdx] = (packed[byteIdx].toInt() or (0x80 ushr (x and 7))).toByte()
+                    // XQX VIDEO_BPP=2: duplicate each logical pixel across two raster bits.
+                    val rasterX = x * 2
+                    setPackedBit(packed, rowOffset, rasterX)
+                    setPackedBit(packed, rowOffset, rasterX + 1)
                 }
                 if (x + 1 < w) errCurr[x + 1] += quantError * 7f / 16f
                 if (y + 1 < h) {
@@ -170,9 +192,14 @@ object XqxRasterEncoder {
         return packed
     }
 
+    private fun setPackedBit(packed: ByteArray, rowOffset: Int, x: Int) {
+        val byteIndex = rowOffset + (x ushr 3)
+        packed[byteIndex] = (packed[byteIndex].toInt() or (0x80 ushr (x and 7))).toByte()
+    }
+
     /**
-     * Fast ITU-T T.82 (JBIG1) sequential 3-line template encoder (mx=0, options=0)
-     * using an unpacked 3-row sliding window (prev2, prev1, curr) for <500ms A4 encoding.
+     * Pure-Kotlin JBIG1 encoder for the captured LRLTWO + TPBON profile.
+     * It uses a two-line template and keeps typical-prediction state across stripes.
      */
     private fun encodeJbig1(packed: ByteArray, width: Int, height: Int, l0: Int): ByteArray {
         val rowBytes = (width + 7) / 8
@@ -289,44 +316,62 @@ object XqxRasterEncoder {
             sc = 0
         }
 
-        val padW = width + 4
-        var prev2 = IntArray(padW)
+        val padW = width + 8
         var prev1 = IntArray(padW)
         var curr = IntArray(padW)
+        var prevLntp = 1
 
         for (y in 0 until height) {
             curr.fill(0)
             val rowOffset = y * rowBytes
+            var identicalToPrev = true
             for (bIdx in 0 until rowBytes) {
                 val byteVal = packed[rowOffset + bIdx].toInt() and 0xFF
                 if (byteVal != 0) {
-                    val baseX = (bIdx shl 3) + 2
+                    val baseX = (bIdx shl 3) + 4
                     for (bit in 0 until 8) {
                         val px = (bIdx shl 3) + bit
-                        if (px < width && ((byteVal ushr (7 - bit)) and 1) != 0) {
-                            curr[baseX + bit] = 1
+                        if (px < width) {
+                            val v = (byteVal ushr (7 - bit)) and 1
+                            curr[baseX + bit] = v
+                            if (v != prev1[baseX + bit]) identicalToPrev = false
+                        }
+                    }
+                } else {
+                    val baseX = (bIdx shl 3) + 4
+                    for (bit in 0 until 8) {
+                        if ((bIdx shl 3) + bit < width && prev1[baseX + bit] != 0) {
+                            identicalToPrev = false
+                            break
                         }
                     }
                 }
             }
 
-            for (x in 2 until width + 2) {
-                val cx =
-                    (prev2[x - 1] shl 9) or
-                        (prev2[x] shl 8) or
-                        (prev2[x + 1] shl 7) or
-                        (prev1[x - 2] shl 6) or
-                        (prev1[x - 1] shl 5) or
-                        (prev1[x] shl 4) or
-                        (prev1[x + 1] shl 3) or
-                        (prev1[x + 2] shl 2) or
-                        (curr[x - 2] shl 1) or
-                        curr[x - 1]
-                encodeBit(cx, curr[x])
+            // TPBON: encode SLNTP at context TPB2CX (0x195)
+            val lntp = if (identicalToPrev) 0 else 1
+            val slntp = if (lntp == prevLntp) 1 else 0
+            encodeBit(0x195, slntp)
+            prevLntp = lntp
+
+            if (lntp != 0) {
+                for (x in 4 until width + 4) {
+                    val cx =
+                        (prev1[x - 2] shl 9) or
+                            (prev1[x - 1] shl 8) or
+                            (prev1[x] shl 7) or
+                            (prev1[x + 1] shl 6) or
+                            (prev1[x + 2] shl 5) or
+                            (prev1[x + 3] shl 4) or
+                            (curr[x - 4] shl 3) or
+                            (curr[x - 3] shl 2) or
+                            (curr[x - 2] shl 1) or
+                            curr[x - 1]
+                    encodeBit(cx, curr[x])
+                }
             }
 
-            val tmp = prev2
-            prev2 = prev1
+            val tmp = prev1
             prev1 = curr
             curr = tmp
 
