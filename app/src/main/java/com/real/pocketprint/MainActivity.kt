@@ -56,6 +56,7 @@ import com.real.pocketprint.printer.PrintQuality
 import com.real.pocketprint.printer.PaperProfiles
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.ui.theme.PocketPrintTheme
+import com.real.pocketprint.ui.welcome.WelcomeScreen
 import com.real.pocketprint.util.SettingsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -118,6 +119,9 @@ class MainActivity : ComponentActivity() {
                 val discoveryState by discoveryViewModel.uiState.collectAsState()
                 val settingsManager = remember { SettingsManager(applicationContext) }
                 val developerModeEnabled by settingsManager.developerModeEnabled.collectAsState()
+                val startDestination = remember {
+                    if (settingsManager.hasSeenWelcome.value) "home" else "welcome"
+                }
                 var selectedSource by remember { mutableStateOf<PrintSource?>(null) }
                 var selectedWifiPrinter by remember { mutableStateOf<WifiPrinterDetails?>(null) }
                 var selectedTransport by rememberSaveable { mutableStateOf("USB OTG") }
@@ -175,9 +179,20 @@ class MainActivity : ComponentActivity() {
 
                 NavHost(
                     navController = navController,
-                    startDestination = "home",
+                    startDestination = startDestination,
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    composable("welcome") {
+                        WelcomeScreen(
+                            onFinish = {
+                                settingsManager.setHasSeenWelcome(true)
+                                navController.navigate("home") {
+                                    popUpTo("welcome") { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
                     composable("home") {
                         HomeScreen(
                             onPrinterSettingsClick = {
@@ -244,6 +259,9 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(
                             developerModeEnabled = developerModeEnabled,
                             onDeveloperModeChanged = settingsManager::setDeveloperModeEnabled,
+                            onReplayWelcomeClick = {
+                                navController.navigate("welcome") { launchSingleTop = true }
+                            },
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -454,6 +472,12 @@ class MainActivity : ComponentActivity() {
                                                                     XqxRasterEncoder.encodeFullPage(bitmap)
                                                                 } else {
                                                                     Escp2RasterEncoder.encodeFullPage(bitmap, template, options.isColor, options.quality)
+                                                                }
+                                                            }
+                                                            // TODO(HP-M1005-DEBUG): Remove temporary PRN dump after jbgtopbm verification
+                                                            if (isHpM1005) {
+                                                                getExternalFilesDir(null)?.let { dir ->
+                                                                    java.io.File(dir, "last_m1005.prn").writeBytes(encoded)
                                                                 }
                                                             }
                                                             discoveryViewModel.sendEncodedPayload(deviceId, encoded, "${printSource.name} · page ${pageIndex + 1}")

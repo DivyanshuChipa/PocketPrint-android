@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 fun SettingsScreen(
     developerModeEnabled: Boolean = false,
     onDeveloperModeChanged: (Boolean) -> Unit = {},
+    onReplayWelcomeClick: () -> Unit = {},
     onBack: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -132,6 +134,15 @@ fun SettingsScreen(
                     title = "How to Print (Tutorial)",
                     subtitle = "4-step USB OTG & Wi-Fi setup guide",
                     onClick = { showTutorialDialog = true },
+                )
+            }
+
+            item {
+                SettingsActionCard(
+                    icon = Icons.Rounded.PlayCircleOutline,
+                    title = "Welcome Tour (Siya)",
+                    subtitle = "Replay the 5-slide onboarding tour",
+                    onClick = onReplayWelcomeClick,
                 )
             }
 

@@ -137,8 +137,8 @@ object XqxRasterEncoder {
             out.write(bih)
             writeXqxItem(out, 0x40000000, 0)
         } else {
-            writeXqxItem(out, 0x40000000, 0)
             if (lastRecord) writeXqxItem(out, 0x40000003, 1)
+            writeXqxItem(out, 0x40000000, 0)
         }
         writeXqxItem(out, 0x80000001.toInt(), 0xDEADBEEF.toInt())
     }
@@ -169,9 +169,13 @@ object XqxRasterEncoder {
             for (x in 0 until w) {
                 val px = pixels[x]
                 val lum = 0.299f * Color.red(px) + 0.587f * Color.green(px) + 0.114f * Color.blue(px)
-                val darkness = (255f - lum + errCurr[x]).coerceIn(0f, 255f)
+                val darkness = if (lum >= 225f) {
+                    0f
+                } else {
+                    (255f - lum + errCurr[x]).coerceIn(0f, 255f)
+                }
                 val isBlack = darkness >= 127.5f
-                val quantError = darkness - if (isBlack) 255f else 0f
+                val quantError = if (lum >= 225f) 0f else darkness - if (isBlack) 255f else 0f
                 if (isBlack) {
                     // XQX VIDEO_BPP=2: duplicate each logical pixel across two raster bits.
                     val rasterX = x * 2
@@ -227,7 +231,6 @@ object XqxRasterEncoder {
             if (temp > 0xFF) {
                 if (buffer >= 0) emitByte(buffer + 1, target)
                 while (sc > 0) {
-                    target.write(0xFF)
                     target.write(0x00)
                     sc--
                 }
@@ -289,22 +292,37 @@ object XqxRasterEncoder {
         fun flushStripe() {
             val t = (c + a - 1L) and 0xFFFF0000L
             c = if (t < c) t + 0x8000L else t
-            c = c shl ct
-            byteOut(stripeBuf)
-            c = c shl 8
-            byteOut(stripeBuf)
-            if (buffer >= 0) emitByte(buffer, stripeBuf)
-            while (sc > 0) {
-                emitByte(0xFF, stripeBuf)
-                sc--
+            c = (c shl ct) and 0xFFFFFFFFL
+            if ((c and 0xF8000000L) != 0L) {
+                if (buffer >= 0) emitByte(buffer + 1, stripeBuf)
+                if ((c and 0x7FFF800L) != 0L) {
+                    while (sc > 0) {
+                        stripeBuf.write(0x00)
+                        sc--
+                    }
+                }
+            } else {
+                if (buffer >= 0) emitByte(buffer, stripeBuf)
+                while (sc > 0) {
+                    emitByte(0xFF, stripeBuf)
+                    sc--
+                }
+            }
+            if ((c and 0x7FFF800L) != 0L) {
+                emitByte(((c ushr 19) and 0xFFL).toInt(), stripeBuf)
+                if ((c and 0x7F800L) != 0L) {
+                    emitByte(((c ushr 11) and 0xFFL).toInt(), stripeBuf)
+                }
             }
             val raw = stripeBuf.toByteArray()
             var end = raw.size
             while (end > 0 && raw[end - 1].toInt() == 0) {
-                if (end >= 2 && (raw[end - 2].toInt() and 0xFF) == 0xFF) break
                 end--
             }
             out.write(raw, 0, end)
+            if (end > 0 && (raw[end - 1].toInt() and 0xFF) == 0xFF) {
+                out.write(0x00)
+            }
             out.write(0xFF)
             out.write(0x02) // SDNORM
             stripeBuf.reset()
@@ -348,7 +366,7 @@ object XqxRasterEncoder {
                 }
             }
 
-            // TPBON: encode SLNTP at context TPB2CX (0x195)
+            // TPBON (ITU-T T.82): prevLntp starts at 1; lntp=0 if identical, 1 if different; slntp = !(lntp ^ prevLntp)
             val lntp = if (identicalToPrev) 0 else 1
             val slntp = if (lntp == prevLntp) 1 else 0
             encodeBit(0x195, slntp)
@@ -356,13 +374,14 @@ object XqxRasterEncoder {
 
             if (lntp != 0) {
                 for (x in 4 until width + 4) {
+                    // Exact jbig.c LRLTWO 10-bit context: 6 pixels from prev1[x-3..x+2] + 4 pixels from curr[x-4..x-1]
                     val cx =
-                        (prev1[x - 2] shl 9) or
-                            (prev1[x - 1] shl 8) or
-                            (prev1[x] shl 7) or
-                            (prev1[x + 1] shl 6) or
-                            (prev1[x + 2] shl 5) or
-                            (prev1[x + 3] shl 4) or
+                        (prev1[x - 3] shl 9) or
+                            (prev1[x - 2] shl 8) or
+                            (prev1[x - 1] shl 7) or
+                            (prev1[x] shl 6) or
+                            (prev1[x + 1] shl 5) or
+                            (prev1[x + 2] shl 4) or
                             (curr[x - 4] shl 3) or
                             (curr[x - 3] shl 2) or
                             (curr[x - 2] shl 1) or
@@ -414,7 +433,7 @@ object XqxRasterEncoder {
         57, 58, 59, 60, 61, 62, 63, 32, 65, 66, 67, 68, 69, 70,
         71, 72, 73, 74, 75, 76, 77, 78, 79, 48, 81, 82, 83, 84,
         85, 86, 87, 71, 89, 90, 91, 92, 93, 94, 86, 96, 97, 98,
-        99, 100, 93, 102, 103, 104, 99, 106, 107, 103, 109, 107, 111, 109, 112,
+        99, 100, 93, 102, 103, 104, 99, 106, 107, 103, 109, 107, 111, 109, 111,
     )
 
     private val QM_SWITCH = intArrayOf(
@@ -425,6 +444,6 @@ object XqxRasterEncoder {
         0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
         0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0,
-        0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1,
     )
 }
