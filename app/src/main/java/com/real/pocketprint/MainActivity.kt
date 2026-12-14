@@ -474,8 +474,7 @@ class MainActivity : ComponentActivity() {
                                                                     Escp2RasterEncoder.encodeFullPage(bitmap, template, options.isColor, options.quality)
                                                                 }
                                                             }
-                                                            // TODO(HP-M1005-DEBUG): Remove temporary PRN dump after jbgtopbm verification
-                                                            if (isHpM1005) {
+                                                            if (isHpM1005 && developerModeEnabled) {
                                                                 getExternalFilesDir(null)?.let { dir ->
                                                                     java.io.File(dir, "last_m1005.prn").writeBytes(encoded)
                                                                 }

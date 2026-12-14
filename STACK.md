@@ -84,3 +84,18 @@ Record the phone model/Android version, exact printer product/manufacturer strin
 - **Raster header correction (`79b2663`):** The Standard pass-2 `ESC i` row-count high byte is emitted from `pass2Rows`, not `rowBytes`.
 - **USB transfer and diagnostics:** USB chunks are 4096 bytes, `bulkTransfer` call timeout is 1000 ms, and failed writes retry every 500 ms for up to about 30 seconds per chunk. `GET_PORT_STATUS` is logged and checked around writes. A no-paper tray test still returned `0x18` throughout and all 84,344 bytes were accepted, so this generic status query is **not validated as a paper-out/jam interlock** on this Epson. “USB accepted” means host-to-printer transfer completed, not that the page physically finished printing.
 - **In-app logs:** `AppLogger` keeps the latest 200 timestamped lines in memory; the Home screen dialog can copy or clear them. This is diagnostic logging, not persistent logging.
+
+### Track C — HP LaserJet M1005 MFP (USB XQX + Pure-Kotlin JBIG1) (updated 2026-12-14)
+
+- **Hardware and USB routing:** HP LaserJet M1005 (`VID 0x03F0`, `PID 0x3B17`) is a multifunction device whose Interface `0` (`0xFF`) is the scanner. `PrinterDiscoveryViewModel` dynamically selects the `USB_CLASS_PRINTER` (`0x07`, `protocol 0x02`) interface (Interface `1`) and Bulk OUT endpoint (`0x02`), checking `GET_PORT_STATUS` once before streaming and only retrying status checks when `bulkTransfer` returns `<= 0`.
+- **XQX framing (`XqxRasterEncoder.kt`):** Pure-Kotlin Zenographics XQX encoder (`",XQX"` magic) emitting `START_DOC` (`1`), `START_PAGE` (`3` — A4 `600 DPI`, logical `4736 × 6700`, `VIDEO_BPP = 2` raster `9472 × 6824`), `JBIG_BIH` (`5`, 20-byte BIH: `xd=9472, yd=6824, L0=128, mx=16, my=0, order=0x03, options=0x5C`), `65,536`-byte bounded `JBIG_BID` (`7`) + `END_JBIG` (`6`) records (with `0x40000003` continuation marker only on the final record), `END_PAGE` (`4`), and `END_DOC` (`2`).
+- **Pure-Kotlin ITU-T T.82 (JBIG1) encoder:** Floyd-Steinberg dithering (`lum >= 225f` pure white), `LRLTWO` 10-bit context (`prev1[x-3..x+2]` + `curr[x-4..x-1]`), `TPBON` (`0x195`), exact T.82 Table 24 113-entry QM tables (`QM_LSZ`, `QM_NLPS`, `QM_NMPS`, `QM_SWITCH`), and `arith_encode_flush()` + trailing-zero trimming (`SDNORM` `FF 02`). Zero GPL `libjbig` or NDK dependencies.
+- **Validation & Developer Mode PRN capture:** Verified against `libjbig` (`jbgtopbm`) and physically printed on HP LaserJet M1005 over USB OTG (both synthetic geometry and full-page images). When `Developer Mode` is enabled in Settings, `MainActivity` saves `last_m1005.prn` to `getExternalFilesDir(null)` for offline inspection.
+
+### Implemented Studio & Workflow Modules (updated 2026-12-14)
+
+- **ID Card Studio (`IdCardScreen.kt`, `IdCardCropDialog.kt`):** Front/back CR80 (`85.6 × 54 mm`) interactive crop/rotate + A6 sheet composition.
+- **Passport Photo Grid (`PassportScreen.kt`, `PassportCropDialog.kt`):** `35 × 45 mm` interactive cropper, A6 (`1×3`, `2×3`, `3×3`) and A4 (`1×5`, `2×5`, `3×5`) layouts, optional Name + `DOP` (`DD-MM-YYYY`) caption strip.
+- **Camera Scan:** Google ML Kit Document Scanner (`play-services-mlkit-document-scanner`) producing multi-page PDFs routed directly into `PrintPreviewScreen`.
+- **Print Queue & History (`PrintQueueScreen.kt`, `PrinterDiscoveryViewModel.kt`):** Live USB/Wi-Fi progress, Cancel, persistent `SharedPreferences` job history, and 1-Tap Reprint.
+- **Settings, Theme & Welcome Tour (`SettingsScreen.kt`, `SettingsManager.kt`, `WelcomeScreen.kt`):** Light/Dark edge-to-edge status bar & high-contrast theme, Developer Mode toggle, Feedback/Printer Request dialog, and 5-slide Siya onboarding tour.
