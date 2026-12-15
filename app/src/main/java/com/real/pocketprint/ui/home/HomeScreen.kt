@@ -11,6 +11,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -676,8 +677,9 @@ private fun ActionCard(action: HomeAction, modifier: Modifier = Modifier) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Surface(
                 modifier = Modifier.size(48.dp),
@@ -689,10 +691,15 @@ private fun ActionCard(action: HomeAction, modifier: Modifier = Modifier) {
                     Icon(action.icon, contentDescription = null, modifier = Modifier.size(25.dp))
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Spacer(Modifier.height(10.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
                     action.title,
                     style = MaterialTheme.typography.titleSmall,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -700,6 +707,7 @@ private fun ActionCard(action: HomeAction, modifier: Modifier = Modifier) {
                     action.subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -710,36 +718,35 @@ private fun ActionCard(action: HomeAction, modifier: Modifier = Modifier) {
 
 @Composable
 private fun OfflineNote() {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = surfaceLowColor(),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                Icons.Rounded.OfflineBolt,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-            Text("Native printing for shops & homes", style = MaterialTheme.typography.labelLarge)
-        }
+        Icon(
+            Icons.Rounded.OfflineBolt,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            "Native printing for shops & homes",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
 @Composable
 private fun surfaceLowColor(): Color =
-    if (isSystemInDarkTheme()) Color(0xFF1E222D) else SurfaceLow
+    if (isSystemInDarkTheme()) Color(0xFF262C3E) else SurfaceLow
 
 @Composable
 private fun surfaceLowestColor(): Color =
-    if (isSystemInDarkTheme()) Color(0xFF181B24) else SurfaceLowest
+    if (isSystemInDarkTheme()) Color(0xFF1F2433) else SurfaceLowest
 
 @Composable
 private fun primarySoftColor(): Color =

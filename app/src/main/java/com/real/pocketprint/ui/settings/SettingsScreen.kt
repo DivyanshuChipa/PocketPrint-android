@@ -1,7 +1,9 @@
 package com.real.pocketprint.ui.settings
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,18 +12,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material3.AlertDialog
@@ -61,8 +67,14 @@ fun SettingsScreen(
     onBack: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val darkTheme = isSystemInDarkTheme()
+    var printersExpanded by rememberSaveable { mutableStateOf(false) }
+    var guidesExpanded by rememberSaveable { mutableStateOf(false) }
+    var devExpanded by rememberSaveable { mutableStateOf(false) }
+    var aboutExpanded by rememberSaveable { mutableStateOf(false) }
     var showTutorialDialog by rememberSaveable { mutableStateOf(false) }
     var showFeedbackDialog by rememberSaveable { mutableStateOf(false) }
+    var showLicensesDialog by rememberSaveable { mutableStateOf(false) }
     var feedbackPrinterModel by rememberSaveable { mutableStateOf("") }
     var feedbackMessage by rememberSaveable { mutableStateOf("") }
 
@@ -94,63 +106,80 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                SettingsSectionCard(
+                ExpandableSettingsCard(
                     icon = Icons.Rounded.Print,
                     title = "Supported Printers",
-                    subtitle = "USB OTG & Wi-Fi IPP models",
+                    subtitle = "Epson, HP M1005 & Wi-Fi IPP",
+                    expanded = printersExpanded,
+                    onToggle = { printersExpanded = !printersExpanded },
                 ) {
+                    val greenBg = if (darkTheme) Color(0xFF0B4619) else Color(0xFFD6F5DC)
+                    val greenFg = if (darkTheme) Color(0xFFD6F5DC) else Color(0xFF0B4619)
+                    val blueBg = if (darkTheme) Color(0xFF35437B) else Color(0xFFDCE1FF)
+                    val blueFg = if (darkTheme) Color(0xFFDCE1FF) else Color(0xFF001551)
+
                     PrinterSupportRow(
                         name = "Epson EcoTank & L-Series",
                         models = "L3210, L3215, L3250, L3110, L3150",
                         badge = "USB ESC/P2",
-                        badgeContainer = if (isSystemInDarkTheme()) Color(0xFF0B4619) else Color(0xFFD6F5DC),
-                        badgeContent = if (isSystemInDarkTheme()) Color(0xFFD6F5DC) else Color(0xFF0B4619),
+                        badgeContainer = greenBg,
+                        badgeContent = greenFg,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    PrinterSupportRow(
+                        name = "HP LaserJet M1005 MFP",
+                        models = "Black & White Laser · 600 DPI",
+                        badge = "USB XQX",
+                        badgeContainer = greenBg,
+                        badgeContent = greenFg,
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     PrinterSupportRow(
                         name = "Wi-Fi IPP / Mopria Printers",
                         models = "Canon, Brother, HP, Epson Wi-Fi",
                         badge = "Wi-Fi IPP",
-                        badgeContainer = if (isSystemInDarkTheme()) Color(0xFF35437B) else Color(0xFFDCE1FF),
-                        badgeContent = if (isSystemInDarkTheme()) Color(0xFFDCE1FF) else Color(0xFF001551),
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    PrinterSupportRow(
-                        name = "HP LaserJet M1005 MFP",
-                        models = "Black & White Laser USB",
-                        badge = "Coming soon",
-                        badgeContainer = MaterialTheme.colorScheme.surfaceVariant,
-                        badgeContent = MaterialTheme.colorScheme.onSurfaceVariant,
+                        badgeContainer = blueBg,
+                        badgeContent = blueFg,
                     )
                 }
             }
 
             item {
-                SettingsActionCard(
+                ExpandableSettingsCard(
                     icon = Icons.Rounded.HelpOutline,
-                    title = "How to Print (Tutorial)",
-                    subtitle = "4-step USB OTG & Wi-Fi setup guide",
-                    onClick = { showTutorialDialog = true },
-                )
+                    title = "Guides & Tutorials",
+                    subtitle = "How to print & Siya welcome tour",
+                    expanded = guidesExpanded,
+                    onToggle = { guidesExpanded = !guidesExpanded },
+                ) {
+                    SettingsSubActionRow(
+                        icon = Icons.Rounded.HelpOutline,
+                        title = "How to Print (Tutorial)",
+                        subtitle = "4-step USB OTG & Wi-Fi setup guide",
+                        onClick = { showTutorialDialog = true },
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSubActionRow(
+                        icon = Icons.Rounded.PlayCircleOutline,
+                        title = "Welcome Tour (Siya)",
+                        subtitle = "Replay the 5-slide onboarding tour",
+                        onClick = onReplayWelcomeClick,
+                    )
+                }
             }
 
             item {
-                SettingsActionCard(
-                    icon = Icons.Rounded.PlayCircleOutline,
-                    title = "Welcome Tour (Siya)",
-                    subtitle = "Replay the 5-slide onboarding tour",
-                    onClick = onReplayWelcomeClick,
-                )
-            }
-
-            item {
-                SettingsSectionCard(
+                ExpandableSettingsCard(
                     icon = Icons.Rounded.Code,
                     title = "Developer Mode",
-                    subtitle = "USB OTG diagnostics & debug logs",
+                    subtitle = "USB OTG diagnostics & PRN capture",
+                    expanded = devExpanded,
+                    onToggle = { devExpanded = !devExpanded },
+                    statusBadge = if (developerModeEnabled) "On" else "Off",
+                    statusActive = developerModeEnabled,
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -164,7 +193,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                "Show raw VID/PID, endpoints, test captures & logs on Home",
+                                "Show raw VID/PID, endpoints, test captures, PRN dump & debug logs",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -188,10 +217,12 @@ fun SettingsScreen(
             }
 
             item {
-                SettingsSectionCard(
+                ExpandableSettingsCard(
                     icon = Icons.Rounded.Info,
-                    title = "About",
+                    title = "About & Licenses",
                     subtitle = "Pocket Print · Version 1.0.0",
+                    expanded = aboutExpanded,
+                    onToggle = { aboutExpanded = !aboutExpanded },
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -203,7 +234,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            "PocketRaster ESC/P2",
+                            "ESC/P2 · XQX/JBIG1",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                         )
@@ -223,6 +254,13 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Medium,
                         )
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSubActionRow(
+                        icon = Icons.Rounded.Description,
+                        title = "Open-Source Licenses",
+                        subtitle = "Libraries & protocol credits",
+                        onClick = { showLicensesDialog = true },
+                    )
                 }
             }
         }
@@ -234,7 +272,7 @@ fun SettingsScreen(
             title = { Text("How to Print") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("1. Connect your Epson printer via USB OTG cable (or connect both devices to the same Wi-Fi).")
+                    Text("1. Connect your Epson or HP LaserJet M1005 printer via USB OTG cable (or connect both devices to the same Wi-Fi).")
                     Text("2. Allow the Android USB permission prompt when it appears on Home.")
                     Text("3. Pick a PDF, Photo, Camera Scan, Passport Grid, or ID Card.")
                     Text("4. Choose Paper Size (A4 / A5 / A6), Quality (Photo Ultra for glossy), and tap Print Now.")
@@ -290,13 +328,49 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showLicensesDialog) {
+        AlertDialog(
+            onDismissRequest = { showLicensesDialog = false },
+            title = { Text("Open-Source Licenses") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "Pocket Print is built with native Android & open-source libraries:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text("• AndroidX & Jetpack Compose (Apache 2.0)", style = MaterialTheme.typography.bodySmall)
+                    Text("• Material Components for Android (Apache 2.0)", style = MaterialTheme.typography.bodySmall)
+                    Text("• Kotlin Coroutines (Apache 2.0)", style = MaterialTheme.typography.bodySmall)
+                    Text("• Google ML Kit Document Scanner (Google APIs Terms)", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "• Pure-Kotlin ESC/P2 & ITU-T T.82 (JBIG1) / XQX raster encoders implemented natively for offline USB OTG printing.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicensesDialog = false }) {
+                    Text("Close")
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun SettingsSectionCard(
+private fun ExpandableSettingsCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    statusBadge: String? = null,
+    statusActive: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     Surface(
@@ -306,22 +380,79 @@ private fun SettingsSectionCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         tonalElevation = 1.dp,
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        Column {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (statusBadge != null) {
+                    Surface(
+                        color = if (statusActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (statusActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = statusBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            content()
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    content()
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun SettingsSubActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

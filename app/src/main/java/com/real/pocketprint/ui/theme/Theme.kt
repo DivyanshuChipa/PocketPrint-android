@@ -52,14 +52,14 @@ private val PocketPrintDarkColors = darkColorScheme(
     onTertiary = Color(0xFF5C1900),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
-    background = Color(0xFF0F1117),
-    onBackground = Color(0xFFE4E7F2),
-    surface = Color(0xFF181B24),
-    onSurface = Color(0xFFE4E7F2),
-    surfaceVariant = Color(0xFF1E222D),
-    onSurfaceVariant = Color(0xFFAAB2C8),
-    outline = Color(0xFF8E90A0),
-    outlineVariant = Color(0xFF2B3040),
+    background = Color(0xFF161923),
+    onBackground = Color(0xFFE8ECF7),
+    surface = Color(0xFF1F2433),
+    onSurface = Color(0xFFE8ECF7),
+    surfaceVariant = Color(0xFF262C3E),
+    onSurfaceVariant = Color(0xFFB4BCD2),
+    outline = Color(0xFF8E96AD),
+    outlineVariant = Color(0xFF343C54),
 )
 
 private val PocketPrintShapes = Shapes(
@@ -78,7 +78,7 @@ fun PocketPrintTheme(content: @Composable () -> Unit) {
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
-            val barColor = if (darkTheme) Color(0xFF0F1117).toArgb() else Color(0xFFFAFAFE).toArgb()
+            val barColor = if (darkTheme) Color(0xFF161923).toArgb() else Color(0xFFFAFAFE).toArgb()
             @Suppress("DEPRECATION")
             window.statusBarColor = barColor
             @Suppress("DEPRECATION")
