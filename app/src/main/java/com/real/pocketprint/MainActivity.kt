@@ -398,6 +398,7 @@ class MainActivity : ComponentActivity() {
                                                 }
 
                                                 for (copyIndex in 0 until copies) {
+                                                    val hpDocument = if (isHpM1005) XqxRasterEncoder.newDocument() else null
                                                     selectedPages.forEachIndexed { selectedPos, pageIndex ->
                                                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                                         discoveryViewModel.updateUsbPrintProgress(
@@ -467,23 +468,38 @@ class MainActivity : ComponentActivity() {
                                                             }
                                                         }
                                                         try {
-                                                            val encoded = withContext(Dispatchers.Default) {
-                                                                if (isHpM1005) {
-                                                                    XqxRasterEncoder.encodeFullPage(bitmap)
-                                                                } else {
+                                                            if (hpDocument != null) {
+                                                                withContext(Dispatchers.Default) {
+                                                                    hpDocument.addPage(bitmap)
+                                                                }
+                                                            } else {
+                                                                val encoded = withContext(Dispatchers.Default) {
                                                                     Escp2RasterEncoder.encodeFullPage(bitmap, template, options.isColor, options.quality)
                                                                 }
+                                                                discoveryViewModel.sendEncodedPayload(
+                                                                    deviceId,
+                                                                    encoded,
+                                                                    "${printSource.name} · page ${pageIndex + 1}",
+                                                                )
                                                             }
-                                                            if (isHpM1005 && developerModeEnabled) {
-                                                                getExternalFilesDir(null)?.let { dir ->
-                                                                    java.io.File(dir, "last_m1005.prn").writeBytes(encoded)
-                                                                }
-                                                            }
-                                                            discoveryViewModel.sendEncodedPayload(deviceId, encoded, "${printSource.name} · page ${pageIndex + 1}")
                                                         } finally { bitmap.recycle() }
                                                     }
+                                                    if (hpDocument != null) {
+                                                        val encoded = withContext(Dispatchers.Default) { hpDocument.finish() }
+                                                        if (developerModeEnabled) {
+                                                            getExternalFilesDir(null)?.let { dir ->
+                                                                java.io.File(dir, "last_m1005.prn").writeBytes(encoded)
+                                                            }
+                                                        }
+                                                        discoveryViewModel.sendEncodedPayload(
+                                                            deviceId,
+                                                            encoded,
+                                                            "${printSource.name} · copy ${copyIndex + 1}",
+                                                        )
+                                                    }
                                                 }
-                                                discoveryViewModel.finishUsbPrint("USB accepted ${pageCount * copies} page${if (pageCount * copies == 1) "" else "s"} for printing.")
+                                                val submittedPageCount = selectedPages.size * copies
+                                                discoveryViewModel.finishUsbPrint("USB accepted $submittedPageCount page${if (submittedPageCount == 1) "" else "s"} for printing.")
                                             } catch (cancelled: CancellationException) {
                                                 discoveryViewModel.finishUsbPrint("Printing cancelled.", cancelled = true)
                                             } catch (failure: Exception) {

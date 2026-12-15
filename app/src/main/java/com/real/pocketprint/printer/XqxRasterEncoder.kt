@@ -19,85 +19,110 @@ object XqxRasterEncoder {
     // foo2xqx caps each XQX JBIG record at 64 KiB; larger records can confuse the M1005.
     private const val MAX_JBIG_RECORD_BYTES = 65_536
 
-    fun encodeFullPage(bitmap: Bitmap, copies: Int = 1): ByteArray {
-        val scaled = if (bitmap.width != A4_WIDTH_PX || bitmap.height != A4_HEIGHT_PX) {
-            Bitmap.createScaledBitmap(bitmap, A4_WIDTH_PX, A4_HEIGHT_PX, true)
-        } else {
-            bitmap
+    fun newDocument(copies: Int = 1): DocumentBuilder = DocumentBuilder(copies)
+
+    /** Preserves the single-page API while using the same document framing as multi-page jobs. */
+    fun encodeFullPage(bitmap: Bitmap, copies: Int = 1): ByteArray =
+        newDocument(copies).apply { addPage(bitmap) }.finish()
+
+    /** Builds one XQX document incrementally, retaining encoded bytes but only one source bitmap at a time. */
+    class DocumentBuilder internal constructor(private val copies: Int) {
+        private val out = ByteArrayOutputStream()
+        private var pageCount = 0
+        private var finished = false
+
+        init {
+            // Magic: ",XQX"
+            out.write(byteArrayOf(0x2C, 0x58, 0x51, 0x58))
+
+            // START_DOC (type = 1, 6 items), once for the entire document.
+            out.write(XqxRasterEncoder.be32(1))
+            out.write(XqxRasterEncoder.be32(6))
+            XqxRasterEncoder.writeXqxItem(out, 0x80000000.toInt(), 0x48)
+            XqxRasterEncoder.writeXqxItem(out, 0x10000001, 0)
+            XqxRasterEncoder.writeXqxItem(out, 0x10000002, 0)
+            XqxRasterEncoder.writeXqxItem(out, 0x10000005, 1)
+            XqxRasterEncoder.writeXqxItem(out, 0x10000003, 1)
+            XqxRasterEncoder.writeXqxItem(out, 0x80000001.toInt(), 0xDEADBEEF.toInt())
         }
 
-        val packedPbm = try {
-            bitmapTo1BitDithered(scaled)
-        } finally {
-            if (scaled !== bitmap) scaled.recycle()
+        fun addPage(bitmap: Bitmap) {
+            check(!finished) { "Cannot add a page after the XQX document is finished." }
+
+            val scaled = if (bitmap.width != XqxRasterEncoder.A4_WIDTH_PX || bitmap.height != XqxRasterEncoder.A4_HEIGHT_PX) {
+                Bitmap.createScaledBitmap(bitmap, XqxRasterEncoder.A4_WIDTH_PX, XqxRasterEncoder.A4_HEIGHT_PX, true)
+            } else {
+                bitmap
+            }
+
+            val packedPbm = try {
+                XqxRasterEncoder.bitmapTo1BitDithered(scaled)
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+            }
+
+            val jbigPayload = XqxRasterEncoder.encodeJbig1(
+                packedPbm,
+                XqxRasterEncoder.A4_RASTER_WIDTH_PX,
+                XqxRasterEncoder.A4_RASTER_HEIGHT_PX,
+                XqxRasterEncoder.STRIPE_LINES,
+            )
+
+            // START_PAGE (type = 3, 14 items), once for this page.
+            out.write(XqxRasterEncoder.be32(3))
+            out.write(XqxRasterEncoder.be32(14))
+            XqxRasterEncoder.writeXqxItem(out, 0x80000000.toInt(), 0xA8)
+            XqxRasterEncoder.writeXqxItem(out, 0x20000005, 1)
+            XqxRasterEncoder.writeXqxItem(out, 0x20000000, 1)
+            XqxRasterEncoder.writeXqxItem(out, 0x20000001, 9) // DMPAPER_A4
+            XqxRasterEncoder.writeXqxItem(out, 0x20000007, copies.coerceIn(1, 99))
+            XqxRasterEncoder.writeXqxItem(out, 0x2000000D, XqxRasterEncoder.A4_RASTER_WIDTH_PX)
+            XqxRasterEncoder.writeXqxItem(out, 0x2000000E, XqxRasterEncoder.A4_RASTER_HEIGHT_PX)
+            XqxRasterEncoder.writeXqxItem(out, 0x20000008, 600) // X DPI
+            XqxRasterEncoder.writeXqxItem(out, 0x20000009, 600) // Y DPI
+            XqxRasterEncoder.writeXqxItem(out, 0x20000006, 7)
+            XqxRasterEncoder.writeXqxItem(out, 0x2000000F, XqxRasterEncoder.A4_WIDTH_PX)
+            XqxRasterEncoder.writeXqxItem(out, 0x20000010, XqxRasterEncoder.A4_RASTER_HEIGHT_PX)
+            XqxRasterEncoder.writeXqxItem(out, 0x2000000A, 2)
+            XqxRasterEncoder.writeXqxItem(out, 0x80000001.toInt(), 0xDEADBEEF.toInt())
+
+            val bih = XqxRasterEncoder.createBih(
+                XqxRasterEncoder.A4_RASTER_WIDTH_PX,
+                XqxRasterEncoder.A4_RASTER_HEIGHT_PX,
+            )
+            var payloadOffset = 0
+            var firstRecord = true
+            while (payloadOffset < jbigPayload.size) {
+                val recordLength = minOf(XqxRasterEncoder.MAX_JBIG_RECORD_BYTES, jbigPayload.size - payloadOffset)
+                val lastRecord = payloadOffset + recordLength == jbigPayload.size
+                XqxRasterEncoder.writeJbigPlaneHeader(out, firstRecord, lastRecord, bih)
+
+                // JBIG_BID (type = 7, raw length + this record's payload).
+                out.write(XqxRasterEncoder.be32(7))
+                out.write(XqxRasterEncoder.be32(recordLength))
+                out.write(jbigPayload, payloadOffset, recordLength)
+
+                // END_JBIG / END_PLANE (type = 6) closes each bounded record.
+                out.write(XqxRasterEncoder.be32(6))
+                out.write(XqxRasterEncoder.be32(0))
+                payloadOffset += recordLength
+                firstRecord = false
+            }
+
+            // END_PAGE (type = 4), once for this page.
+            out.write(XqxRasterEncoder.be32(4))
+            out.write(XqxRasterEncoder.be32(0))
+            pageCount++
         }
 
-        val jbigPayload = encodeJbig1(
-            packedPbm,
-            A4_RASTER_WIDTH_PX,
-            A4_RASTER_HEIGHT_PX,
-            STRIPE_LINES,
-        )
-
-        val out = ByteArrayOutputStream(jbigPayload.size + 512)
-        // Magic: ",XQX"
-        out.write(byteArrayOf(0x2C, 0x58, 0x51, 0x58))
-
-        // START_DOC (type = 1, 6 items)
-        out.write(be32(1))
-        out.write(be32(6))
-        writeXqxItem(out, 0x80000000.toInt(), 0x48)
-        writeXqxItem(out, 0x10000001, 0)
-        writeXqxItem(out, 0x10000002, 0)
-        writeXqxItem(out, 0x10000005, 1)
-        writeXqxItem(out, 0x10000003, 1)
-        writeXqxItem(out, 0x80000001.toInt(), 0xDEADBEEF.toInt())
-
-        // START_PAGE (type = 3, 14 items)
-        out.write(be32(3))
-        out.write(be32(14))
-        writeXqxItem(out, 0x80000000.toInt(), 0xA8)
-        writeXqxItem(out, 0x20000005, 1)
-        writeXqxItem(out, 0x20000000, 1)
-        writeXqxItem(out, 0x20000001, 9) // DMPAPER_A4
-        writeXqxItem(out, 0x20000007, copies.coerceIn(1, 99))
-        writeXqxItem(out, 0x2000000D, A4_RASTER_WIDTH_PX)
-        writeXqxItem(out, 0x2000000E, A4_RASTER_HEIGHT_PX)
-        writeXqxItem(out, 0x20000008, 600) // X DPI
-        writeXqxItem(out, 0x20000009, 600) // Y DPI
-        writeXqxItem(out, 0x20000006, 7)
-        writeXqxItem(out, 0x2000000F, A4_WIDTH_PX)
-        writeXqxItem(out, 0x20000010, A4_RASTER_HEIGHT_PX)
-        writeXqxItem(out, 0x2000000A, 2)
-        writeXqxItem(out, 0x80000001.toInt(), 0xDEADBEEF.toInt())
-
-        val bih = createBih(A4_RASTER_WIDTH_PX, A4_RASTER_HEIGHT_PX)
-        var payloadOffset = 0
-        var firstRecord = true
-        while (payloadOffset < jbigPayload.size) {
-            val recordLength = minOf(MAX_JBIG_RECORD_BYTES, jbigPayload.size - payloadOffset)
-            val lastRecord = payloadOffset + recordLength == jbigPayload.size
-            writeJbigPlaneHeader(out, firstRecord, lastRecord, bih)
-
-            // JBIG_BID (type = 7, raw length + this record's payload).
-            out.write(be32(7))
-            out.write(be32(recordLength))
-            out.write(jbigPayload, payloadOffset, recordLength)
-
-            // END_JBIG / END_PLANE (type = 6) closes each bounded record.
-            out.write(be32(6))
-            out.write(be32(0))
-            payloadOffset += recordLength
-            firstRecord = false
+        fun finish(): ByteArray {
+            check(!finished) { "XQX document has already been finished." }
+            check(pageCount > 0) { "Cannot finish an XQX document without pages." }
+            out.write(XqxRasterEncoder.be32(2)) // END_DOC, once after all pages.
+            out.write(XqxRasterEncoder.be32(0))
+            finished = true
+            return out.toByteArray()
         }
-
-        // END_PAGE (type = 4), END_DOC (type = 2)
-        out.write(be32(4))
-        out.write(be32(0))
-        out.write(be32(2))
-        out.write(be32(0))
-
-        return out.toByteArray()
     }
 
     private fun writeXqxItem(out: ByteArrayOutputStream, tag: Int, value: Int) {
