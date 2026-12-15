@@ -158,6 +158,7 @@ fun PrintPreviewScreen(
     source: PrintSource,
     selectedWifiPrinter: WifiPrinterDetails?,
     selectedTransport: String,
+    developerModeEnabled: Boolean,
     printJobViewModel: PrintJobViewModel,
     usbPrintState: PrinterDiscoveryUiState,
     onPrintUsb: (PrintSource, PrintOptions) -> Unit,
@@ -291,16 +292,23 @@ fun PrintPreviewScreen(
                 }
             }
 
-            Text(
-                when (selectedTransport) {
-                    "USB OTG" -> "Direct USB selected · multi-band Escp2RasterEncoder with Floyd-Steinberg dithering ready."
-                    "Wi-Fi IPP" -> selectedWifiPrinter?.let { "Wi-Fi printer · ${it.serviceName}" }
-                        ?: "No Wi-Fi printer selected. Go Home, choose Wi-Fi, and tap a discovered printer."
-                    else -> "Bluetooth printing is not available yet."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if ((selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) || selectedTransport == "USB OTG") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-            )
+            val transportDetails = when {
+                selectedTransport == "USB OTG" && !developerModeEnabled -> null
+                selectedTransport == "USB OTG" && isHpM1005 ->
+                    "HP LaserJet M1005 · XQX/JBIG1 · Monochrome 600 DPI"
+                selectedTransport == "USB OTG" ->
+                    "Direct USB selected · multi-band ESC/P2 with Floyd–Steinberg dithering"
+                selectedTransport == "Wi-Fi IPP" -> selectedWifiPrinter?.let { "Wi-Fi printer · ${it.serviceName}" }
+                    ?: "No Wi-Fi printer selected. Go Home, choose Wi-Fi, and tap a discovered printer."
+                else -> "Bluetooth printing is not available yet."
+            }
+            if (transportDetails != null) {
+                Text(
+                    transportDetails,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if ((selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) || selectedTransport == "USB OTG") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                )
+            }
 
             Box(
                 modifier = Modifier.fillMaxWidth().height(300.dp),

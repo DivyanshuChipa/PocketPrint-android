@@ -308,6 +308,18 @@ fun UsbPrintingProgressSheet(
     onDismiss: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val transferDevice = state.usbDevices.firstOrNull { it.deviceId == state.usbTransferDeviceId }
+        ?: state.usbDevices.firstOrNull { it.hasPrinterClass }
+    val printerLabel = when {
+        transferDevice?.vendorId == "0x03F0" && transferDevice?.productId == "0x3B17" ->
+            "HP LaserJet M1005 · USB OTG"
+        transferDevice?.manufacturerName?.contains("epson", ignoreCase = true) == true ||
+            transferDevice?.productName?.contains("epson", ignoreCase = true) == true ->
+            "Epson USB OTG"
+        !transferDevice?.productName.isNullOrBlank() -> "${transferDevice?.productName} · USB OTG"
+        else -> "USB OTG printer"
+    }
+
     ModalBottomSheet(
         onDismissRequest = { if (!state.usbTransferInProgress) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -340,7 +352,7 @@ fun UsbPrintingProgressSheet(
                         if (state.usbTransferInProgress) "Printing over USB" else "USB print status",
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    Text("Epson USB OTG", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(printerLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Text(

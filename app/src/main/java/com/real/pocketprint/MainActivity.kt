@@ -335,6 +335,7 @@ class MainActivity : ComponentActivity() {
                                 source = source,
                                 selectedWifiPrinter = selectedWifiPrinter,
                                 selectedTransport = selectedTransport,
+                                developerModeEnabled = developerModeEnabled,
                                 printJobViewModel = printJobViewModel,
                                 usbPrintState = discoveryState,
                                 onCancelUsbPrint = {
