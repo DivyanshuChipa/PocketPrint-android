@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +79,10 @@ private data class HomeAction(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
+    val accent: Color,
+    val lightContainer: Color,
+    val lightContent: Color,
+    val darkContent: Color,
     val onClick: () -> Unit,
 )
 
@@ -115,12 +120,66 @@ fun HomeScreen(
         else -> "No active jobs"
     }
     val actions = listOf(
-        HomeAction("Print Document", "PDF, DOCX, TXT", Icons.Rounded.Description, onPrintDocumentClick),
-        HomeAction("Print Photo", "JPG, PNG, HEIC", Icons.Rounded.Image, onPrintPhotoClick),
-        HomeAction("Camera Scan", "Auto-crop & PDF", Icons.Rounded.DocumentScanner, onCameraScanClick),
-        HomeAction("Print Queue", queueSubtitle, Icons.Rounded.Print, onPrintQueueClick),
-        HomeAction("Passport Print", "4×6 / A6 photo grid", Icons.Rounded.Badge, onPassportPrintClick),
-        HomeAction("ID Card Print", "Front + back layout", Icons.Rounded.CreditCard, onIdCardPrintClick),
+        HomeAction(
+            title = "Print Document",
+            subtitle = "PDF, DOCX, TXT",
+            icon = Icons.Rounded.Description,
+            accent = Color(0xFF8B5CF6),
+            lightContainer = Color(0xFFEDE9FE),
+            lightContent = Color(0xFF5B21B6),
+            darkContent = Color(0xFFC4B5FD),
+            onClick = onPrintDocumentClick,
+        ),
+        HomeAction(
+            title = "Print Photo",
+            subtitle = "JPG, PNG, HEIC",
+            icon = Icons.Rounded.Image,
+            accent = Color(0xFFEC4899),
+            lightContainer = Color(0xFFFCE7F3),
+            lightContent = Color(0xFF9D174D),
+            darkContent = Color(0xFFF9A8D4),
+            onClick = onPrintPhotoClick,
+        ),
+        HomeAction(
+            title = "Camera Scan",
+            subtitle = "Auto-crop & PDF",
+            icon = Icons.Rounded.DocumentScanner,
+            accent = Color(0xFF06B6D4),
+            lightContainer = Color(0xFFCFFAFE),
+            lightContent = Color(0xFF155E75),
+            darkContent = Color(0xFF67E8F9),
+            onClick = onCameraScanClick,
+        ),
+        HomeAction(
+            title = "Print Queue",
+            subtitle = queueSubtitle,
+            icon = Icons.Rounded.Print,
+            accent = Color(0xFF10B981),
+            lightContainer = Color(0xFFD1FAE5),
+            lightContent = Color(0xFF065F46),
+            darkContent = Color(0xFF6EE7B7),
+            onClick = onPrintQueueClick,
+        ),
+        HomeAction(
+            title = "Passport Print",
+            subtitle = "4×6 / A6 photo grid",
+            icon = Icons.Rounded.Badge,
+            accent = Color(0xFFF59E0B),
+            lightContainer = Color(0xFFFEF3C7),
+            lightContent = Color(0xFF92400E),
+            darkContent = Color(0xFFFCD34D),
+            onClick = onPassportPrintClick,
+        ),
+        HomeAction(
+            title = "ID Card Print",
+            subtitle = "Front + back layout",
+            icon = Icons.Rounded.CreditCard,
+            accent = Color(0xFF6366F1),
+            lightContainer = Color(0xFFE0E7FF),
+            lightContent = Color(0xFF3730A3),
+            darkContent = Color(0xFFA5B4FC),
+            onClick = onIdCardPrintClick,
+        ),
     )
 
     LazyColumn(
@@ -669,48 +728,72 @@ private fun SectionHeading(title: String) {
 
 @Composable
 private fun ActionCard(action: HomeAction, modifier: Modifier = Modifier) {
+    val dark = isSystemInDarkTheme()
+    val borderColor = if (dark) action.accent.copy(alpha = 0.36f) else action.accent.copy(alpha = 0.22f)
+    val iconContainer = if (dark) action.accent.copy(alpha = 0.18f) else action.lightContainer
+    val iconTint = if (dark) action.darkContent else action.lightContent
+
     Card(
         onClick = action.onClick,
         modifier = modifier.height(128.dp),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = surfaceLowColor()),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, borderColor),
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(14.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (dark) {
+                        Modifier.background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    action.accent.copy(alpha = 0.16f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
-            Surface(
-                modifier = Modifier.size(48.dp),
-                shape = MaterialTheme.shapes.small,
-                color = primarySoftColor(),
-                contentColor = onPrimarySoftColor(),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(action.icon, contentDescription = null, modifier = Modifier.size(25.dp))
-                }
-            }
-            Spacer(Modifier.height(10.dp))
             Column(
+                modifier = Modifier.fillMaxSize().padding(14.dp),
+                verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    action.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    action.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Surface(
+                    modifier = Modifier.size(48.dp),
+                    shape = MaterialTheme.shapes.small,
+                    color = iconContainer,
+                    contentColor = iconTint,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(action.icon, contentDescription = null, modifier = Modifier.size(25.dp))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        action.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        action.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
