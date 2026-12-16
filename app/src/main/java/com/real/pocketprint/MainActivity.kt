@@ -39,6 +39,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.real.pocketprint.ui.collage.CollageScreen
 import com.real.pocketprint.ui.home.HomeScreen
 import com.real.pocketprint.ui.idcard.IdCardScreen
 import com.real.pocketprint.ui.passport.PassportScreen
@@ -233,6 +234,9 @@ class MainActivity : ComponentActivity() {
                             onIdCardPrintClick = {
                                 navController.navigate("id_card") { launchSingleTop = true }
                             },
+                            onCollagePrintClick = {
+                                navController.navigate("collage") { launchSingleTop = true }
+                            },
                             printerDiscoveryState = discoveryState,
                             selectedWifiPrinter = selectedWifiPrinter,
                             onWifiPrinterClick = { selectedWifiPrinter = it },
@@ -288,6 +292,22 @@ class MainActivity : ComponentActivity() {
                                         name = "ID Card (Front + Back)",
                                         uri = sheetUri,
                                         isPhoto = true,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    composable("collage") {
+                        CollageScreen(
+                            onBack = { navController.popBackStack() },
+                            onContinueToPrint = { sheetUri, sheetName, isLandscape ->
+                                showPrintPreview(
+                                    PrintSource(
+                                        name = sheetName,
+                                        uri = sheetUri,
+                                        isPhoto = true,
+                                        defaultPaperSize = "A4",
+                                        defaultLandscape = isLandscape,
                                     ),
                                 )
                             },
@@ -404,7 +424,7 @@ class MainActivity : ComponentActivity() {
                                                         discoveryViewModel.updateUsbPrintProgress(
                                                             "Printing page ${pageIndex + 1}/$pageCount (${selectedPos + 1}/${selectedPages.size}) · copy ${copyIndex + 1}/$copies",
                                                         )
-                                                        val bitmap = when {
+                                                        val rawBitmap = when {
                                                             renderer != null -> {
                                                                 val page = renderer!!.openPage(pageIndex)
                                                                 try {
@@ -466,6 +486,15 @@ class MainActivity : ComponentActivity() {
                                                                     output
                                                                 } finally { bars.recycle() }
                                                             }
+                                                        }
+                                                        val bitmap = if (options.crispBw) {
+                                                            try {
+                                                                applyXeroxCrispBw(rawBitmap)
+                                                            } finally {
+                                                                rawBitmap.recycle()
+                                                            }
+                                                        } else {
+                                                            rawBitmap
                                                         }
                                                         try {
                                                             if (hpDocument != null) {
@@ -589,4 +618,25 @@ private fun ContentResolver.displayName(uri: Uri): String {
         }
     }
     return uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "Selected file"
+}
+
+private fun applyXeroxCrispBw(source: Bitmap): Bitmap {
+    val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+    val bw = android.graphics.ColorMatrix().apply { setSaturation(0f) }
+    val c = 1.65f
+    val b = -45f
+    val contrast = android.graphics.ColorMatrix(
+        floatArrayOf(
+            c, 0f, 0f, 0f, b,
+            0f, c, 0f, 0f, b,
+            0f, 0f, c, 0f, b,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    )
+    contrast.preConcat(bw)
+    val paint = android.graphics.Paint().apply {
+        colorFilter = android.graphics.ColorMatrixColorFilter(contrast)
+    }
+    Canvas(output).drawBitmap(source, 0f, 0f, paint)
+    return output
 }

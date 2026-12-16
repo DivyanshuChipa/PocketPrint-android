@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.OfflineBolt
@@ -96,6 +97,7 @@ fun HomeScreen(
     onPrintQueueClick: () -> Unit = {},
     onPassportPrintClick: () -> Unit = {},
     onIdCardPrintClick: () -> Unit = {},
+    onCollagePrintClick: () -> Unit = {},
     printerDiscoveryState: PrinterDiscoveryUiState = PrinterDiscoveryUiState(),
     onScanWifiPrintersClick: () -> Unit = {},
     selectedWifiPrinter: WifiPrinterDetails? = null,
@@ -177,6 +179,16 @@ fun HomeScreen(
             darkContent = Color(0xFFA5B4FC),
             onClick = onIdCardPrintClick,
         ),
+        HomeAction(
+            title = "2-in-1 / Collage",
+            subtitle = "2 or 4 pages on A4",
+            icon = Icons.Rounded.GridView,
+            accent = Color(0xFF14B8A6),
+            lightContainer = Color(0xFFCCFBF1),
+            lightContent = Color(0xFF115E59),
+            darkContent = Color(0xFF5EEAD4),
+            onClick = onCollagePrintClick,
+        ),
     )
 
     LazyColumn(
@@ -232,6 +244,7 @@ fun HomeScreen(
                     ActionCard(actions[4], Modifier.weight(1f))
                     ActionCard(actions[5], Modifier.weight(1f))
                 }
+                ActionCard(actions[6], Modifier.fillMaxWidth())
             }
         }
         item {

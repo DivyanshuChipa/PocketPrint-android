@@ -58,6 +58,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +78,7 @@ data class PrintSource(
     val uri: Uri? = null,
     val isPhoto: Boolean = false,
     val defaultPaperSize: String? = null,
+    val defaultLandscape: Boolean = false,
 )
 
 enum class PageRangeMode(val label: String) {
@@ -126,6 +129,7 @@ data class PrintOptions(
     val paperSize: String,
     val quality: PrintQuality = PrintQuality.STANDARD,
     val isLandscape: Boolean = false,
+    val crispBw: Boolean = false,
     val pageRangeMode: PageRangeMode = PageRangeMode.ALL,
     val customPageRange: String = "",
     val marginTopMm: Float = 0f,
@@ -176,7 +180,8 @@ fun PrintPreviewScreen(
     var marginLeftMm by rememberSaveable(source.name) { mutableStateOf(0f) }
     var marginRightMm by rememberSaveable(source.name) { mutableStateOf(0f) }
     var quality by rememberSaveable(source.name) { mutableStateOf(PrintQuality.STANDARD) }
-    var isLandscape by rememberSaveable(source.name) { mutableStateOf(false) }
+    var isLandscape by rememberSaveable(source.name) { mutableStateOf(source.defaultLandscape) }
+    var crispBw by rememberSaveable(source.name) { mutableStateOf(false) }
     var previewPageIndex by rememberSaveable(source.name) { mutableIntStateOf(0) }
     var pdfPageCount by rememberSaveable(source.name) { mutableIntStateOf(0) }
     var pageRangeMode by rememberSaveable(source.name) { mutableStateOf(PageRangeMode.ALL) }
@@ -186,7 +191,26 @@ fun PrintPreviewScreen(
     val isHpM1005 = selectedTransport == "USB OTG" &&
         usbPrintState.usbDevices.any { it.vendorId == "0x03F0" && it.productId == "0x3B17" }
     val effectivePaperSize = if (isHpM1005) "A4" else paperSize
-    val effectiveColorMode = if (isHpM1005) false else colorMode
+    val effectiveColorMode = if (isHpM1005 || crispBw) false else colorMode
+    val previewColorFilter = when {
+        crispBw -> {
+            val bw = ColorMatrix().apply { setToSaturation(0f) }
+            val c = 1.65f
+            val b = -45f
+            val contrast = ColorMatrix(
+                floatArrayOf(
+                    c, 0f, 0f, 0f, b,
+                    0f, c, 0f, 0f, b,
+                    0f, 0f, c, 0f, b,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            )
+            contrast.timesAssign(bw)
+            ColorFilter.colorMatrix(contrast)
+        }
+        !effectiveColorMode -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        else -> null
+    }
     val isPdfSource = !source.isPhoto && source.uri != null
     val resolvedPdfPages = if (isPdfSource && pdfPageCount > 0) {
         resolveSelectedPages(pageRangeMode, customPageRange, pdfPageCount)
@@ -200,6 +224,7 @@ fun PrintPreviewScreen(
         paperSize = effectivePaperSize,
         quality = if (isHpM1005) PrintQuality.STANDARD else quality,
         isLandscape = isLandscape,
+        crispBw = crispBw,
         pageRangeMode = pageRangeMode,
         customPageRange = customPageRange,
         marginTopMm = marginTopMm,
@@ -349,11 +374,12 @@ fun PrintPreviewScreen(
                                 .border(BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))),
                         ) {
                             if (source.isPhoto) {
-                                PhotoPlaceholder(source)
+                                PhotoPlaceholder(source, colorFilter = previewColorFilter)
                             } else if (source.uri != null) {
                                 PdfPreviewContent(
                                     source = source,
                                     pageIndex = previewPageIndex,
+                                    colorFilter = previewColorFilter,
                                     onPageCountLoaded = { count ->
                                         pdfPageCount = count
                                         if (count > 0 && previewPageIndex >= count) {
@@ -417,6 +443,7 @@ fun PrintPreviewScreen(
                 QualityControl(selected = quality, onSelected = { quality = it })
                 PaperSizeControl(selected = paperSize, onSelected = { paperSize = it })
             }
+            XeroxCrispBwControl(enabled = crispBw, onToggle = { crispBw = !crispBw })
             OrientationControl(isLandscape = isLandscape, onSelected = { isLandscape = it })
             if (!isHpM1005 && !PaperProfiles.fromLabel(effectivePaperSize).hardwareValidated) {
                 Text(
@@ -519,6 +546,7 @@ private fun InvoicePlaceholder() {
 private fun PdfPreviewContent(
     source: PrintSource,
     pageIndex: Int,
+    colorFilter: ColorFilter? = null,
     onPageCountLoaded: (Int) -> Unit,
 ) {
     val context = LocalContext.current
@@ -554,6 +582,7 @@ private fun PdfPreviewContent(
             contentDescription = "${source.name} page ${pageIndex + 1}",
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Fit,
+            colorFilter = colorFilter,
         )
     } else {
         SelectedDocumentPlaceholder(source.name)
@@ -576,7 +605,10 @@ private fun SelectedDocumentPlaceholder(name: String) {
 }
 
 @Composable
-private fun PhotoPlaceholder(source: PrintSource) {
+private fun PhotoPlaceholder(
+    source: PrintSource,
+    colorFilter: ColorFilter? = null,
+) {
     val context = LocalContext.current
     val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, source.uri) {
         value = withContext(Dispatchers.IO) {
@@ -603,6 +635,7 @@ private fun PhotoPlaceholder(source: PrintSource) {
             contentDescription = source.name,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Fit,
+            colorFilter = colorFilter,
         )
     } else {
         Column(
@@ -614,6 +647,34 @@ private fun PhotoPlaceholder(source: PrintSource) {
             Spacer(Modifier.height(12.dp))
             Text(source.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+@Composable
+private fun XeroxCrispBwControl(enabled: Boolean, onToggle: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Xerox Crisp B&W", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "High-contrast black & white for sharp text",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        FilterChip(
+            selected = enabled,
+            onClick = onToggle,
+            label = { Text(if (enabled) "On" else "Off") },
+            leadingIcon = if (enabled) {
+                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            } else {
+                null
+            },
+        )
     }
 }
 
