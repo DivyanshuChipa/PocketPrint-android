@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.real.pocketprint.printer.PrinterDiscoveryUiState
 import com.real.pocketprint.printer.UsbDeviceDetails
 import com.real.pocketprint.printer.WifiPrinterDetails
+import com.real.pocketprint.util.AdaptiveBannerAd
 
 private val SurfaceLow = Color(0xFFF3F2FE)
 private val SurfaceLowest = Color.White
@@ -191,10 +192,15 @@ fun HomeScreen(
         ),
     )
 
-    LazyColumn(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -250,6 +256,8 @@ fun HomeScreen(
         item {
             OfflineNote()
         }
+    }
+    AdaptiveBannerAd(modifier = Modifier.fillMaxWidth())
     }
 
     if (showGeneratedUsbConfirmation) {

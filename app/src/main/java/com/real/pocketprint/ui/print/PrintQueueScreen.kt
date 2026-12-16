@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.real.pocketprint.printer.PrintHistoryItem
 import com.real.pocketprint.printer.PrintJobStatus
 import com.real.pocketprint.printer.PrinterDiscoveryUiState
+import com.real.pocketprint.util.AdaptiveBannerAd
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -82,6 +83,9 @@ fun PrintQueueScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
+        },
+        bottomBar = {
+            AdaptiveBannerAd(modifier = Modifier.fillMaxWidth())
         },
     ) { innerPadding ->
         if (!uiState.usbTransferInProgress && uiState.printHistory.isEmpty()) {

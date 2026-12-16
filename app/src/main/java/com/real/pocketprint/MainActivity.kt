@@ -58,6 +58,7 @@ import com.real.pocketprint.printer.PaperProfiles
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.ui.theme.PocketPrintTheme
 import com.real.pocketprint.ui.welcome.WelcomeScreen
+import com.real.pocketprint.util.AdManager
 import com.real.pocketprint.util.SettingsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -112,6 +113,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AdManager.initialize(applicationContext)
+        AdManager.preloadInterstitial(this)
         handleIncomingIntent(intent)
         setContent {
             PocketPrintTheme {
@@ -170,6 +173,7 @@ class MainActivity : ComponentActivity() {
                                     uri = pdf.uri,
                                 ),
                             )
+                            AdManager.showInterstitialIfEligible(this@MainActivity)
                         } else {
                             Toast.makeText(this@MainActivity, "Scan did not produce a PDF.", Toast.LENGTH_SHORT).show()
                         }
@@ -280,6 +284,7 @@ class MainActivity : ComponentActivity() {
                                         defaultPaperSize = paperLabel,
                                     ),
                                 )
+                                AdManager.showInterstitialIfEligible(this@MainActivity)
                             },
                         )
                     }
