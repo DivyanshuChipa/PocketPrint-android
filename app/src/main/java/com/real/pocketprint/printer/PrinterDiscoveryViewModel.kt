@@ -245,12 +245,6 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         refreshUsbDevices(requestPermissions = false)
     }
 
-    fun sendUsbTestCapture(deviceId: Int) {
-        startUsbPayload(deviceId, "captured test page", "l3215_test.prn") {
-            appContext.assets.open(TEST_CAPTURE_ASSET).use { it.readBytes() }
-        }
-    }
-
     fun sendHpM1005TestCapture(deviceId: Int) {
         startUsbPayload(
             deviceId = deviceId,
@@ -845,7 +839,6 @@ class PrinterDiscoveryViewModel(application: Application) : AndroidViewModel(app
         private const val CAPTURE_PRODUCT_ID = 0x1188
         private const val HP_M1005_VENDOR_ID = 0x03F0
         private const val HP_M1005_PRODUCT_ID = 0x3B17
-        private const val TEST_CAPTURE_ASSET = "l3215_test.prn"
         private const val HP_M1005_TEST_ASSET = "hp_m1005_test.prn"
         private const val USB_WRITE_CHUNK_SIZE = 16384
         private const val USB_BULK_TIMEOUT_MS = 5000

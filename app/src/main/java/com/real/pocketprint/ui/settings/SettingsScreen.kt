@@ -220,7 +220,7 @@ fun SettingsScreen(
                 ExpandableSettingsCard(
                     icon = Icons.Rounded.Info,
                     title = "About & Licenses",
-                    subtitle = "Pocket Print · Version 1.0.0",
+                    subtitle = "Pocket Print · Version 1.7.0",
                     expanded = aboutExpanded,
                     onToggle = { aboutExpanded = !aboutExpanded },
                 ) {
@@ -249,7 +249,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            "v1.0.0 · Native Offline",
+                            "v1.7.0 · Native Offline",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                         )

@@ -239,7 +239,6 @@ class MainActivity : ComponentActivity() {
                             onRetryUsbPermission = discoveryViewModel::retryUsbPermission,
                             selectedTransport = selectedTransport,
                             onTransportSelected = { selectedTransport = it },
-                            onSendUsbTestCapture = discoveryViewModel::sendUsbTestCapture,
                             onSendHpM1005TestCapture = discoveryViewModel::sendHpM1005TestCapture,
                             onSendUsbGeneratedTestPage = discoveryViewModel::sendUsbGeneratedTestPage,
                             onCancelUsbTestCapture = discoveryViewModel::cancelUsbTestCapture,

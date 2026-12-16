@@ -103,14 +103,11 @@ fun HomeScreen(
     onRetryUsbPermission: (Int) -> Unit = {},
     selectedTransport: String = "USB OTG",
     onTransportSelected: (String) -> Unit = {},
-    onSendUsbTestCapture: (Int) -> Unit = {},
     onSendHpM1005TestCapture: (Int) -> Unit = {},
     onSendUsbGeneratedTestPage: (Int) -> Unit = {},
     onCancelUsbTestCapture: () -> Unit = {},
     developerModeEnabled: Boolean = false,
 ) {
-    var showUsbCaptureConfirmation by remember { mutableStateOf(false) }
-    var usbCaptureDeviceToConfirm by remember { mutableStateOf<Int?>(null) }
     var showGeneratedUsbConfirmation by remember { mutableStateOf(false) }
     var generatedUsbDeviceToConfirm by remember { mutableStateOf<Int?>(null) }
     var showLogsDialog by remember { mutableStateOf(false) }
@@ -206,14 +203,9 @@ fun HomeScreen(
                 selectedWifiPrinter = selectedWifiPrinter,
                 onWifiPrinterClick = onWifiPrinterClick,
                 onRetryUsbPermission = onRetryUsbPermission,
-                onSendUsbTestCapture = onSendUsbTestCapture,
                 onSendHpM1005TestCapture = onSendHpM1005TestCapture,
                 onSendUsbGeneratedTestPage = onSendUsbGeneratedTestPage,
                 onCancelUsbTestCapture = onCancelUsbTestCapture,
-                onRequestSendCapture = { deviceId ->
-                    usbCaptureDeviceToConfirm = deviceId
-                    showUsbCaptureConfirmation = true
-                },
                 onRequestGeneratedTest = { deviceId ->
                     generatedUsbDeviceToConfirm = deviceId
                     showGeneratedUsbConfirmation = true
@@ -247,25 +239,6 @@ fun HomeScreen(
         }
     }
 
-    if (showUsbCaptureConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showUsbCaptureConfirmation = false },
-            title = { Text("Send captured Epson test page?") },
-            text = {
-                Text("This sends the 6.77 MB one-page capture from the Epson driver to the connected EPSON L3210 Series over USB. Keep the printer connected. The app can report bytes sent, but only the printer can confirm physical output.")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showUsbCaptureConfirmation = false
-                    usbCaptureDeviceToConfirm?.let(onSendUsbTestCapture)
-                    usbCaptureDeviceToConfirm = null
-                }) { Text("Send test page") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showUsbCaptureConfirmation = false }) { Text("Cancel") }
-            },
-        )
-    }
     if (showGeneratedUsbConfirmation) {
         AlertDialog(
             onDismissRequest = { showGeneratedUsbConfirmation = false },
@@ -426,11 +399,9 @@ private fun PrinterStatusCard(
     selectedWifiPrinter: WifiPrinterDetails?,
     onWifiPrinterClick: (WifiPrinterDetails) -> Unit,
     onRetryUsbPermission: (Int) -> Unit,
-    onSendUsbTestCapture: (Int) -> Unit,
     onSendHpM1005TestCapture: (Int) -> Unit,
     onSendUsbGeneratedTestPage: (Int) -> Unit,
     onCancelUsbTestCapture: () -> Unit,
-    onRequestSendCapture: (Int) -> Unit,
     onRequestGeneratedTest: (Int) -> Unit,
 ) {
     val hasPrinter = when (selectedTransport) {
@@ -527,7 +498,6 @@ private fun PrinterStatusCard(
                                     developerModeEnabled = developerModeEnabled,
                                     onRetryUsbPermission = onRetryUsbPermission,
                                     transferState = state,
-                                    onRequestSendCapture = onRequestSendCapture,
                                     onSendHpM1005TestCapture = onSendHpM1005TestCapture,
                                     onCancelUsbTestCapture = onCancelUsbTestCapture,
                                     onRequestGeneratedTest = onRequestGeneratedTest,
@@ -608,7 +578,6 @@ private fun UsbDeviceSummary(
     developerModeEnabled: Boolean,
     onRetryUsbPermission: (Int) -> Unit,
     transferState: PrinterDiscoveryUiState,
-    onRequestSendCapture: (Int) -> Unit,
     onSendHpM1005TestCapture: (Int) -> Unit,
     onCancelUsbTestCapture: () -> Unit,
     onRequestGeneratedTest: (Int) -> Unit,
@@ -681,13 +650,6 @@ private fun UsbDeviceSummary(
                         Text("Cancel USB transfer")
                     }
                 } else {
-                    OutlinedButton(
-                        onClick = { onRequestSendCapture(device.deviceId) },
-                        enabled = !transferState.usbTransferInProgress,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Send captured USB test page")
-                    }
                     OutlinedButton(
                         onClick = { onRequestGeneratedTest(device.deviceId) },
                         enabled = !transferState.usbTransferInProgress,

@@ -1,6 +1,8 @@
 package com.real.pocketprint.ui.idcard
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
@@ -9,8 +11,13 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,6 +42,7 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,8 +94,60 @@ fun IdCardScreen(
     var frontUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var backUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var cropTargetSide by rememberSaveable { mutableStateOf<String?>(null) }
+    var scanTargetSide by rememberSaveable { mutableStateOf<String?>(null) }
     val frontUri = frontUriString?.let(Uri::parse)
     val backUri = backUriString?.let(Uri::parse)
+
+    val scannerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val targetSide = scanTargetSide
+        scanTargetSide = null
+        if (result.resultCode == Activity.RESULT_OK && targetSide != null) {
+            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
+            val pageUri = scanResult?.pages?.firstOrNull()?.imageUri
+            if (pageUri != null) {
+                if (targetSide == "front") {
+                    frontRawUriString = pageUri.toString()
+                } else {
+                    backRawUriString = pageUri.toString()
+                }
+                cropTargetSide = targetSide
+            } else {
+                Toast.makeText(context, "Scan did not produce an image.", Toast.LENGTH_SHORT).show()
+            }
+        } else if (result.resultCode != Activity.RESULT_CANCELED && result.resultCode != Activity.RESULT_OK) {
+            Toast.makeText(context, "ID card scan failed.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchScanner(side: String) {
+        val activity = context.findActivity()
+        if (activity == null) {
+            Toast.makeText(context, "Unable to open scanner.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scanTargetSide = side
+        val options = GmsDocumentScannerOptions.Builder()
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .setGalleryImportAllowed(true)
+            .setPageLimit(1)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .build()
+        GmsDocumentScanning.getClient(options)
+            .getStartScanIntent(activity)
+            .addOnSuccessListener { intentSender ->
+                scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+            }
+            .addOnFailureListener { error ->
+                scanTargetSide = null
+                Toast.makeText(
+                    context,
+                    "Scanner unavailable: ${error.localizedMessage ?: "Google Play Services required"}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+    }
 
     val frontPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
@@ -198,9 +258,10 @@ fun IdCardScreen(
 
             IdCardSideCard(
                 title = "Front Side",
-                subtitle = "Tap to choose & crop front photo",
+                subtitle = "Choose from gallery or scan to remove shadows",
                 uri = frontUri,
                 onPickClick = { frontPicker.launch("image/*") },
+                onScanClick = { launchScanner("front") },
                 onCropClick = {
                     if (frontRawUriString != null) cropTargetSide = "front"
                 },
@@ -208,9 +269,10 @@ fun IdCardScreen(
 
             IdCardSideCard(
                 title = "Back Side",
-                subtitle = "Tap to choose & crop back photo",
+                subtitle = "Choose from gallery or scan to remove shadows",
                 uri = backUri,
                 onPickClick = { backPicker.launch("image/*") },
+                onScanClick = { launchScanner("back") },
                 onCropClick = {
                     if (backRawUriString != null) cropTargetSide = "back"
                 },
@@ -225,6 +287,7 @@ private fun IdCardSideCard(
     subtitle: String,
     uri: Uri?,
     onPickClick: () -> Unit,
+    onScanClick: () -> Unit,
     onCropClick: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -309,7 +372,7 @@ private fun IdCardSideCard(
                     .fillMaxWidth()
                     .aspectRatio(CR80_ASPECT_RATIO)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFFF3F5FB))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable(onClick = onPickClick),
                 contentAlignment = Alignment.Center,
             ) {
@@ -322,20 +385,60 @@ private fun IdCardSideCard(
                     )
                 } else {
                     Column(
+                        modifier = Modifier.padding(horizontal = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AddPhotoAlternate,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(32.dp),
                         )
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onPickClick,
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Text("Gallery")
+                            }
+                            Button(
+                                onClick = onScanClick,
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DocumentScanner,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Scan & Clean")
+                            }
+                        }
+                    }
+                }
+            }
+            if (uri != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    OutlinedButton(
+                        onClick = onScanClick,
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Re-scan & Clean")
                     }
                 }
             }
@@ -397,3 +500,9 @@ private fun composeIdCardA6Sheet(
         sheet.recycle()
     }
 }.getOrNull()
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

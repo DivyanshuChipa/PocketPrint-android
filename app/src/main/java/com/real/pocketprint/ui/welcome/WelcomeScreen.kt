@@ -3,6 +3,7 @@ package com.real.pocketprint.ui.welcome
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,7 +78,7 @@ private val welcomeSlides = listOf(
     ),
     WelcomeSlide(
         title = "USB OTG & Wi-Fi Engine",
-        description = "Direct USB OTG & Wi-Fi printing for Epson, with more printer brands coming soon.",
+        description = "Direct USB OTG & Wi-Fi printing for Epson & HP LaserJet M1005, plus Wi-Fi IPP printers.",
         drawableName = "siya_slide_4",
         fallbackIcon = Icons.Rounded.Print,
     ),
@@ -182,17 +183,29 @@ fun WelcomeScreen(
 @Composable
 private fun WelcomeSlidePage(slide: WelcomeSlide) {
     val context = LocalContext.current
+    val darkTheme = isSystemInDarkTheme()
     val drawableId = remember(slide.drawableName) {
         context.resources.getIdentifier(slide.drawableName, "drawable", context.packageName)
     }
-    val glowBrush = remember {
-        Brush.radialGradient(
-            colors = listOf(
-                Color(0x4D2563EB),
-                Color(0x1A3B82F6),
-                Color.Transparent,
-            ),
-        )
+    val glowBrush = remember(darkTheme) {
+        if (darkTheme) {
+            Brush.radialGradient(
+                colors = listOf(
+                    Color(0x668B5CF6), // soft lavender core
+                    Color(0x473B82F6), // royal blue mid halo
+                    Color(0x1AA78BFA), // outer lavender mist
+                    Color.Transparent,
+                ),
+            )
+        } else {
+            Brush.radialGradient(
+                colors = listOf(
+                    Color(0x4D2563EB),
+                    Color(0x1A3B82F6),
+                    Color.Transparent,
+                ),
+            )
+        }
     }
 
     Column(
@@ -204,7 +217,7 @@ private fun WelcomeSlidePage(slide: WelcomeSlide) {
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.86f)
+                .fillMaxWidth(if (darkTheme) 0.92f else 0.86f)
                 .aspectRatio(1f)
                 .background(brush = glowBrush, shape = CircleShape),
             contentAlignment = Alignment.Center,
