@@ -1,5 +1,8 @@
 package com.real.pocketprint.ui.settings
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -30,8 +34,10 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +54,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +64,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,6 +80,7 @@ fun SettingsScreen(
     onBack: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val darkTheme = isSystemInDarkTheme()
     var printersExpanded by rememberSaveable { mutableStateOf(false) }
     var guidesExpanded by rememberSaveable { mutableStateOf(false) }
@@ -77,6 +91,7 @@ fun SettingsScreen(
     var showLicensesDialog by rememberSaveable { mutableStateOf(false) }
     var feedbackPrinterModel by rememberSaveable { mutableStateOf("") }
     var feedbackMessage by rememberSaveable { mutableStateOf("") }
+    var isSubmittingFeedback by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -256,6 +271,21 @@ fun SettingsScreen(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsSubActionRow(
+                        icon = Icons.Rounded.PrivacyTip,
+                        title = "Privacy Policy",
+                        subtitle = "pocketprint.intratools.in/privacy",
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://pocketprint.intratools.in/privacy")),
+                                )
+                            }.onFailure {
+                                Toast.makeText(context, "Could not open browser.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSubActionRow(
                         icon = Icons.Rounded.Description,
                         title = "Open-Source Licenses",
                         subtitle = "Libraries & protocol credits",
@@ -288,7 +318,7 @@ fun SettingsScreen(
 
     if (showFeedbackDialog) {
         AlertDialog(
-            onDismissRequest = { showFeedbackDialog = false },
+            onDismissRequest = { if (!isSubmittingFeedback) showFeedbackDialog = false },
             title = { Text("Request Printer / Feedback") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -297,6 +327,7 @@ fun SettingsScreen(
                         onValueChange = { feedbackPrinterModel = it },
                         label = { Text("Printer Model (e.g. HP M1005)") },
                         singleLine = true,
+                        enabled = !isSubmittingFeedback,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -304,25 +335,52 @@ fun SettingsScreen(
                         onValueChange = { feedbackMessage = it },
                         label = { Text("Message / Feedback") },
                         minLines = 3,
+                        enabled = !isSubmittingFeedback,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = feedbackPrinterModel.isNotBlank() || feedbackMessage.isNotBlank(),
+                    enabled = !isSubmittingFeedback && (feedbackPrinterModel.isNotBlank() || feedbackMessage.isNotBlank()),
                     onClick = {
-                        feedbackPrinterModel = ""
-                        feedbackMessage = ""
-                        showFeedbackDialog = false
-                        Toast.makeText(context, "Thanks! Feedback noted.", Toast.LENGTH_SHORT).show()
+                        isSubmittingFeedback = true
+                        val modelText = feedbackPrinterModel.trim()
+                        val msgText = feedbackMessage.trim()
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                submitFeedbackToServer(modelText, msgText)
+                            }
+                            isSubmittingFeedback = false
+                            if (ok) {
+                                feedbackPrinterModel = ""
+                                feedbackMessage = ""
+                                showFeedbackDialog = false
+                                Toast.makeText(context, "Thanks! Feedback sent.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Could not send feedback. Check internet & try again.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     },
                 ) {
-                    Text("Submit")
+                    if (isSubmittingFeedback) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Sending…")
+                    } else {
+                        Text("Submit")
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showFeedbackDialog = false }) {
+                TextButton(
+                    enabled = !isSubmittingFeedback,
+                    onClick = { showFeedbackDialog = false },
+                ) {
                     Text("Cancel")
                 }
             },
@@ -516,3 +574,25 @@ private fun PrinterSupportRow(
         }
     }
 }
+
+private fun submitFeedbackToServer(printerModel: String, message: String): Boolean = runCatching {
+    val conn = (URL("https://pocketprint.intratools.in/api/feedback").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 8000
+        readTimeout = 8000
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+    }
+    try {
+        val payload = JSONObject().apply {
+            put("printerModel", printerModel)
+            put("message", message)
+            put("appVersion", "1.7.0")
+            put("deviceModel", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+        }.toString()
+        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+        conn.responseCode in 200..299
+    } finally {
+        conn.disconnect()
+    }
+}.getOrDefault(false)
