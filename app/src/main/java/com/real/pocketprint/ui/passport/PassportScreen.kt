@@ -1,5 +1,6 @@
 package com.real.pocketprint.ui.passport
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,6 +11,10 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -39,6 +44,7 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
@@ -229,52 +235,98 @@ fun PassportScreen(
         },
         bottomBar = {
             Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surface) {
-                Button(
-                    enabled = !isComposing && photoUri != null,
-                    onClick = {
-                        if (photoUri != null) {
-                            isComposing = true
-                            scope.launch {
-                                val sheetUri = withContext(Dispatchers.IO) {
-                                    composePassportSheet(
-                                        context = context,
-                                        photoUri = photoUri,
-                                        grid = selectedGrid,
-                                        captionMode = captionMode,
-                                        personName = personName.trim().uppercase(Locale.getDefault()),
-                                        dopText = dopText,
-                                    )
-                                }
-                                isComposing = false
-                                if (sheetUri != null) {
-                                    onContinueToPreview(sheetUri, selectedPaper.label)
-                                }
-                            }
-                        }
-                    },
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(999.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (isComposing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Badge, contentDescription = null)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (isComposing) {
-                            "Preparing ${selectedPaper.label} Sheet…"
-                        } else {
-                            "Continue (${selectedGrid.rows * selectedGrid.cols} Photos on ${selectedPaper.label})"
+                    OutlinedButton(
+                        enabled = !isComposing && photoUri != null,
+                        onClick = {
+                            if (photoUri != null) {
+                                isComposing = true
+                                scope.launch {
+                                    val saved = withContext(Dispatchers.IO) {
+                                        val sheetUri = composePassportSheet(
+                                            context = context,
+                                            photoUri = photoUri,
+                                            grid = selectedGrid,
+                                            captionMode = captionMode,
+                                            personName = personName.trim().uppercase(Locale.getDefault()),
+                                            dopText = dopText,
+                                        )
+                                        sheetUri?.let {
+                                            saveImageUriToGallery(
+                                                context = context,
+                                                sourceUri = it,
+                                                fileName = "PocketPrint_Passport_${selectedPaper.label}_${System.currentTimeMillis()}.png",
+                                            )
+                                        } ?: false
+                                    }
+                                    isComposing = false
+                                    Toast.makeText(
+                                        context,
+                                        if (saved) "Saved to Gallery (Pictures/PocketPrint)" else "Could not save sheet.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
                         },
-                    )
+                        modifier = Modifier.height(52.dp),
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = "Save to Gallery", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save")
+                    }
+                    Button(
+                        enabled = !isComposing && photoUri != null,
+                        onClick = {
+                            if (photoUri != null) {
+                                isComposing = true
+                                scope.launch {
+                                    val sheetUri = withContext(Dispatchers.IO) {
+                                        composePassportSheet(
+                                            context = context,
+                                            photoUri = photoUri,
+                                            grid = selectedGrid,
+                                            captionMode = captionMode,
+                                            personName = personName.trim().uppercase(Locale.getDefault()),
+                                            dopText = dopText,
+                                        )
+                                    }
+                                    isComposing = false
+                                    if (sheetUri != null) {
+                                        onContinueToPreview(sheetUri, selectedPaper.label)
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp),
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        if (isComposing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Badge, contentDescription = null)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (isComposing) {
+                                "Preparing…"
+                            } else {
+                                "Print (${selectedGrid.rows * selectedGrid.cols} on ${selectedPaper.label})"
+                            },
+                        )
+                    }
                 }
             }
         },
@@ -699,3 +751,43 @@ private fun composePassportSheet(
         sheet.recycle()
     }
 }.getOrNull()
+
+private fun saveImageUriToGallery(
+    context: Context,
+    sourceUri: Uri,
+    fileName: String,
+): Boolean = runCatching {
+    val resolver = context.contentResolver
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/PocketPrint")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val destUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        try {
+            resolver.openOutputStream(destUri)?.use { out ->
+                resolver.openInputStream(sourceUri)?.use { input ->
+                    input.copyTo(out)
+                } ?: return false
+            } ?: return false
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(destUri, values, null, null)
+            true
+        } catch (t: Throwable) {
+            resolver.delete(destUri, null, null)
+            throw t
+        }
+    } else {
+        @Suppress("DEPRECATION")
+        val bmp = resolver.openInputStream(sourceUri)?.use(BitmapFactory::decodeStream) ?: return false
+        try {
+            @Suppress("DEPRECATION")
+            MediaStore.Images.Media.insertImage(resolver, bmp, fileName, "PocketPrint Passport Sheet") != null
+        } finally {
+            bmp.recycle()
+        }
+    }
+}.getOrDefault(false)

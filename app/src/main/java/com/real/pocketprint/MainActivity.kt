@@ -63,6 +63,8 @@ import com.real.pocketprint.util.SettingsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -422,103 +424,96 @@ class MainActivity : ComponentActivity() {
                                                     assets.open(Escp2RasterEncoder.TEMPLATE_ASSET).use { it.readBytes() }
                                                 }
 
-                                                for (copyIndex in 0 until copies) {
-                                                    val hpDocument = if (isHpM1005) XqxRasterEncoder.newDocument() else null
-                                                    selectedPages.forEachIndexed { selectedPos, pageIndex ->
-                                                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                                                        discoveryViewModel.updateUsbPrintProgress(
-                                                            "Printing page ${pageIndex + 1}/$pageCount (${selectedPos + 1}/${selectedPages.size}) · copy ${copyIndex + 1}/$copies",
-                                                        )
-                                                        val rawBitmap = when {
-                                                            renderer != null -> {
-                                                                val page = renderer!!.openPage(pageIndex)
-                                                                try {
-                                                                    val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                                                                    Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val srcW = if (options.isLandscape) page.height else page.width
-                                                                    val srcH = if (options.isLandscape) page.width else page.height
-                                                                    val dpi = if (isHpM1005) 600f else 360f
-                                                                    val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
-                                                                    val fitted = fitUsbContentRect(srcW, srcH, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
-                                                                    val scaleX = fitted.width() / srcW
-                                                                    val scaleY = if (isDraftHalf) scaleX * 0.5f else scaleX
-                                                                    val matrix = Matrix().apply {
-                                                                        setScale(scaleX, scaleY)
-                                                                        if (options.isLandscape) {
-                                                                            postRotate(90f)
-                                                                            postTranslate(fitted.right, fitted.top)
-                                                                        } else {
-                                                                            postTranslate(fitted.left, fitted.top)
-                                                                        }
-                                                                    }
-                                                                    val clip = Rect(
-                                                                        fitted.left.toInt().coerceAtLeast(0),
-                                                                        fitted.top.toInt().coerceAtLeast(0),
-                                                                        fitted.right.toInt().coerceAtMost(targetWidth),
-                                                                        fitted.bottom.toInt().coerceAtMost(targetHeight),
-                                                                    )
-                                                                    page.render(output, clip, matrix, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                                                    output
-                                                                } finally { page.close() }
-                                                            }
-                                                            printSource.uri != null -> {
-                                                                val decoded = contentResolver.openInputStream(printSource.uri).use { stream ->
-                                                                    stream?.let { android.graphics.BitmapFactory.decodeStream(it) }
-                                                                } ?: error("The selected image could not be decoded.")
-                                                                val original = rotateBitmapIfLandscape(decoded, options.isLandscape)
-                                                                if (original !== decoded) decoded.recycle()
-                                                                try {
-                                                                    val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                                                                    val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val dpi = if (isHpM1005) 600f else 360f
-                                                                    val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
-                                                                    val fitted = fitUsbContentRect(original.width, original.height, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
-                                                                    canvas.drawBitmap(original, null, fitted, null)
-                                                                    output
-                                                                } finally { original.recycle() }
-                                                            }
-                                                            else -> {
-                                                                val rawBars = Escp2RasterEncoder.createColorBarTestBitmap()
-                                                                val bars = rotateBitmapIfLandscape(rawBars, options.isLandscape)
-                                                                if (bars !== rawBars) rawBars.recycle()
-                                                                try {
-                                                                    val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                                                                    val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                    val dpi = if (isHpM1005) 600f else 360f
-                                                                    val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
-                                                                    val fitted = fitUsbContentRect(bars.width, bars.height, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
-                                                                    canvas.drawBitmap(bars, null, fitted, null)
-                                                                    output
-                                                                } finally { bars.recycle() }
-                                                            }
-                                                        }
-                                                        val bitmap = if (options.crispBw) {
+                                                val renderPageBitmap: (Int) -> Bitmap = { pageIndex ->
+                                                    val rawBitmap = when {
+                                                        renderer != null -> {
+                                                            val page = renderer!!.openPage(pageIndex)
                                                             try {
-                                                                applyXeroxCrispBw(rawBitmap)
-                                                            } finally {
-                                                                rawBitmap.recycle()
-                                                            }
-                                                        } else {
-                                                            rawBitmap
+                                                                val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                                                                Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
+                                                                val srcW = if (options.isLandscape) page.height else page.width
+                                                                val srcH = if (options.isLandscape) page.width else page.height
+                                                                val dpi = if (isHpM1005) 600f else 360f
+                                                                val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
+                                                                val fitted = fitUsbContentRect(srcW, srcH, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
+                                                                val scaleX = fitted.width() / srcW
+                                                                val scaleY = if (isDraftHalf) scaleX * 0.5f else scaleX
+                                                                val matrix = Matrix().apply {
+                                                                    setScale(scaleX, scaleY)
+                                                                    if (options.isLandscape) {
+                                                                        postRotate(90f)
+                                                                        postTranslate(fitted.right, fitted.top)
+                                                                    } else {
+                                                                        postTranslate(fitted.left, fitted.top)
+                                                                    }
+                                                                }
+                                                                val clip = Rect(
+                                                                    fitted.left.toInt().coerceAtLeast(0),
+                                                                    fitted.top.toInt().coerceAtLeast(0),
+                                                                    fitted.right.toInt().coerceAtMost(targetWidth),
+                                                                    fitted.bottom.toInt().coerceAtMost(targetHeight),
+                                                                )
+                                                                page.render(output, clip, matrix, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                                                output
+                                                            } finally { page.close() }
                                                         }
+                                                        printSource.uri != null -> {
+                                                            val decoded = contentResolver.openInputStream(printSource.uri).use { stream ->
+                                                                stream?.let { android.graphics.BitmapFactory.decodeStream(it) }
+                                                            } ?: error("The selected image could not be decoded.")
+                                                            val original = rotateBitmapIfLandscape(decoded, options.isLandscape)
+                                                            if (original !== decoded) decoded.recycle()
+                                                            try {
+                                                                val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                                                                val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
+                                                                val dpi = if (isHpM1005) 600f else 360f
+                                                                val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
+                                                                val fitted = fitUsbContentRect(original.width, original.height, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
+                                                                canvas.drawBitmap(original, null, fitted, null)
+                                                                output
+                                                            } finally { original.recycle() }
+                                                        }
+                                                        else -> {
+                                                            val rawBars = Escp2RasterEncoder.createColorBarTestBitmap()
+                                                            val bars = rotateBitmapIfLandscape(rawBars, options.isLandscape)
+                                                            if (bars !== rawBars) rawBars.recycle()
+                                                            try {
+                                                                val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                                                                val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
+                                                                val dpi = if (isHpM1005) 600f else 360f
+                                                                val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
+                                                                val fitted = fitUsbContentRect(bars.width, bars.height, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
+                                                                canvas.drawBitmap(bars, null, fitted, null)
+                                                                output
+                                                            } finally { bars.recycle() }
+                                                        }
+                                                    }
+                                                    if (options.crispBw) {
                                                         try {
-                                                            if (hpDocument != null) {
+                                                            applyXeroxCrispBw(rawBitmap)
+                                                        } finally {
+                                                            rawBitmap.recycle()
+                                                        }
+                                                    } else {
+                                                        rawBitmap
+                                                    }
+                                                }
+
+                                                for (copyIndex in 0 until copies) {
+                                                    if (isHpM1005) {
+                                                        val hpDocument = XqxRasterEncoder.newDocument()
+                                                        selectedPages.forEachIndexed { selectedPos, pageIndex ->
+                                                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                                            discoveryViewModel.updateUsbPrintProgress(
+                                                                "Printing page ${pageIndex + 1}/$pageCount (${selectedPos + 1}/${selectedPages.size}) · copy ${copyIndex + 1}/$copies",
+                                                            )
+                                                            val bitmap = renderPageBitmap(pageIndex)
+                                                            try {
                                                                 withContext(Dispatchers.Default) {
                                                                     hpDocument.addPage(bitmap)
                                                                 }
-                                                            } else {
-                                                                val encoded = withContext(Dispatchers.Default) {
-                                                                    Escp2RasterEncoder.encodeFullPage(bitmap, template, options.isColor, options.quality)
-                                                                }
-                                                                discoveryViewModel.sendEncodedPayload(
-                                                                    deviceId,
-                                                                    encoded,
-                                                                    "${printSource.name} · page ${pageIndex + 1}",
-                                                                )
-                                                            }
-                                                        } finally { bitmap.recycle() }
-                                                    }
-                                                    if (hpDocument != null) {
+                                                            } finally { bitmap.recycle() }
+                                                        }
                                                         val encoded = withContext(Dispatchers.Default) { hpDocument.finish() }
                                                         if (developerModeEnabled) {
                                                             getExternalFilesDir(null)?.let { dir ->
@@ -530,6 +525,41 @@ class MainActivity : ComponentActivity() {
                                                             encoded,
                                                             "${printSource.name} · copy ${copyIndex + 1}",
                                                         )
+                                                    } else {
+                                                        // Bounded 1-page lookahead pipeline: encode page i+1 on Dispatchers.Default while page i streams over USB.
+                                                        coroutineScope {
+                                                            val encodedChannel = Channel<Pair<Int, ByteArray>>(capacity = 1)
+                                                            launch(Dispatchers.Default) {
+                                                                try {
+                                                                    for (pageIndex in selectedPages) {
+                                                                        ensureActive()
+                                                                        val bitmap = renderPageBitmap(pageIndex)
+                                                                        val encoded = try {
+                                                                            Escp2RasterEncoder.encodeFullPage(bitmap, template, options.isColor, options.quality)
+                                                                        } finally {
+                                                                            bitmap.recycle()
+                                                                        }
+                                                                        encodedChannel.send(pageIndex to encoded)
+                                                                    }
+                                                                    encodedChannel.close()
+                                                                } catch (t: Throwable) {
+                                                                    encodedChannel.close(t)
+                                                                }
+                                                            }
+                                                            var selectedPos = 0
+                                                            for ((pageIndex, encoded) in encodedChannel) {
+                                                                ensureActive()
+                                                                discoveryViewModel.updateUsbPrintProgress(
+                                                                    "Printing page ${pageIndex + 1}/$pageCount (${selectedPos + 1}/${selectedPages.size}) · copy ${copyIndex + 1}/$copies",
+                                                                )
+                                                                discoveryViewModel.sendEncodedPayload(
+                                                                    deviceId,
+                                                                    encoded,
+                                                                    "${printSource.name} · page ${pageIndex + 1}",
+                                                                )
+                                                                selectedPos++
+                                                            }
+                                                        }
                                                     }
                                                 }
                                                 val submittedPageCount = selectedPages.size * copies
