@@ -1,6 +1,12 @@
 package com.real.pocketprint.ui.print
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.RectF
+import android.graphics.pdf.PdfRenderer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.real.pocketprint.printer.PclXlRasterEncoder
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.printer.PrinterDiscoveryUiState
 import de.gmuth.ipp.client.IppJob
@@ -98,9 +105,21 @@ class PrintJobViewModel(application: Application) : AndroidViewModel(application
                 val printer = withContext(Dispatchers.IO) { IppPrinter(uri) }
                 val inputFile = withContext(Dispatchers.IO) { prepareInputFile(source) }
                 tempDocument = inputFile.first
-                val mimeType = inputFile.second
-                require(mimeType in printer.documentFormatSupported) {
-                    "${details.serviceName} does not advertise $mimeType. Supported: ${printer.documentFormatSupported.joinToString().ifBlank { "none reported" }}"
+                val directMimeType = inputFile.second
+                val (submitFile, mimeType) = when {
+                    directMimeType in printer.documentFormatSupported -> inputFile
+                    "application/vnd.hp-PCLXL" in printer.documentFormatSupported -> {
+                        _uiState.value = _uiState.value.copy(status = "Encoding PCL-XL for printer…")
+                        val pclFile = withContext(Dispatchers.Default) {
+                            encodeSourceToPclXlFile(source, directMimeType, paperSize, copies)
+                        }
+                        inputFile.first.delete()
+                        tempDocument = pclFile
+                        pclFile to "application/vnd.hp-PCLXL"
+                    }
+                    else -> error(
+                        "${details.serviceName} does not advertise $directMimeType. Supported: ${printer.documentFormatSupported.joinToString().ifBlank { "none reported" }}",
+                    )
                 }
 
                 val requestedMode = if (colorMode) "color" else "monochrome"
@@ -116,7 +135,7 @@ class PrintJobViewModel(application: Application) : AndroidViewModel(application
                 }
                 _uiState.value = _uiState.value.copy(status = "Submitting print job…")
                 val ippJob = withContext(Dispatchers.IO) {
-                    val documentStream = inputFile.first.inputStream()
+                    val documentStream = submitFile.inputStream()
                     val request = IppRequest(IppOperation.PrintJob, uri).apply {
                         operationGroup.attribute("document-format", IppTag.MimeMediaType, mimeType)
                         createAttributesGroup(IppTag.Job).apply {
@@ -188,6 +207,69 @@ class PrintJobViewModel(application: Application) : AndroidViewModel(application
     fun cancelPrint() {
         cancellationRequested = true
         _uiState.value = _uiState.value.copy(status = "Stopping print submission…")
+    }
+
+    private fun encodeSourceToPclXlFile(
+        source: PrintSource,
+        directMimeType: String,
+        paperSize: String,
+        copies: Int,
+    ): File {
+        val uri = requireNotNull(source.uri) { "No file URI available for PCL-XL conversion." }
+        val resolver = getApplication<Application>().contentResolver
+        val pclMedia = when (paperSize.uppercase(Locale.ROOT)) {
+            "A5" -> PclXlRasterEncoder.PclMediaSize.A5
+            else -> PclXlRasterEncoder.PclMediaSize.A4
+        }
+        val targetW = pclMedia.widthPx600
+        val targetH = pclMedia.heightPx600
+        val canvasBitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val encoded = try {
+            val canvas = Canvas(canvasBitmap).apply { drawColor(AndroidColor.WHITE) }
+            if (directMimeType == "application/pdf") {
+                resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        require(renderer.pageCount > 0) { "PDF has no pages." }
+                        renderer.openPage(0).use { page ->
+                            val scale = minOf(targetW.toFloat() / page.width, targetH.toFloat() / page.height)
+                            val drawW = page.width * scale
+                            val drawH = page.height * scale
+                            val bmpW = drawW.toInt().coerceAtLeast(1)
+                            val bmpH = drawH.toInt().coerceAtLeast(1)
+                            val pageBmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                            try {
+                                Canvas(pageBmp).drawColor(AndroidColor.WHITE)
+                                page.render(pageBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                val left = (targetW - drawW) / 2f
+                                val top = (targetH - drawH) / 2f
+                                canvas.drawBitmap(pageBmp, null, RectF(left, top, left + drawW, top + drawH), null)
+                            } finally {
+                                pageBmp.recycle()
+                            }
+                        }
+                    }
+                } ?: error("Could not open PDF for PCL-XL rendering.")
+            } else {
+                val decoded = resolver.openInputStream(uri)?.use(BitmapFactory::decodeStream)
+                    ?: error("Could not decode image for PCL-XL rendering.")
+                try {
+                    val scale = minOf(targetW.toFloat() / decoded.width, targetH.toFloat() / decoded.height)
+                    val drawW = decoded.width * scale
+                    val drawH = decoded.height * scale
+                    val left = (targetW - drawW) / 2f
+                    val top = (targetH - drawH) / 2f
+                    canvas.drawBitmap(decoded, null, RectF(left, top, left + drawW, top + drawH), null)
+                } finally {
+                    decoded.recycle()
+                }
+            }
+            PclXlRasterEncoder.encodeFullPage(canvasBitmap, pclMedia, copies)
+        } finally {
+            canvasBitmap.recycle()
+        }
+        return File.createTempFile("pocketprint-pclxl-", ".prn", getApplication<Application>().cacheDir).apply {
+            writeBytes(encoded)
+        }
     }
 
     private fun prepareInputFile(source: PrintSource): Pair<File, String> {
