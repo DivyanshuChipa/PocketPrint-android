@@ -39,6 +39,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.real.pocketprint.ui.booklet.BookletScreen
 import com.real.pocketprint.ui.collage.CollageScreen
 import com.real.pocketprint.ui.home.HomeScreen
 import com.real.pocketprint.ui.idcard.IdCardScreen
@@ -243,6 +244,9 @@ class MainActivity : ComponentActivity() {
                             onCollagePrintClick = {
                                 navController.navigate("collage") { launchSingleTop = true }
                             },
+                            onBookletPrintClick = {
+                                navController.navigate("booklet") { launchSingleTop = true }
+                            },
                             printerDiscoveryState = discoveryState,
                             selectedWifiPrinter = selectedWifiPrinter,
                             onWifiPrinterClick = { selectedWifiPrinter = it },
@@ -315,6 +319,22 @@ class MainActivity : ComponentActivity() {
                                         isPhoto = true,
                                         defaultPaperSize = "A4",
                                         defaultLandscape = isLandscape,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    composable("booklet") {
+                        BookletScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenPrintPreview = { pdfUri, title ->
+                                showPrintPreview(
+                                    PrintSource(
+                                        name = title,
+                                        uri = pdfUri,
+                                        isPhoto = false,
+                                        defaultPaperSize = "A4",
+                                        defaultLandscape = true,
                                     ),
                                 )
                             },

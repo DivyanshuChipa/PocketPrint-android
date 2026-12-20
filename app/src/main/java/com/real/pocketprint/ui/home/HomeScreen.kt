@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.GridView
@@ -99,6 +100,7 @@ fun HomeScreen(
     onPassportPrintClick: () -> Unit = {},
     onIdCardPrintClick: () -> Unit = {},
     onCollagePrintClick: () -> Unit = {},
+    onBookletPrintClick: () -> Unit = {},
     printerDiscoveryState: PrinterDiscoveryUiState = PrinterDiscoveryUiState(),
     onScanWifiPrintersClick: () -> Unit = {},
     selectedWifiPrinter: WifiPrinterDetails? = null,
@@ -190,6 +192,16 @@ fun HomeScreen(
             darkContent = Color(0xFF5EEAD4),
             onClick = onCollagePrintClick,
         ),
+        HomeAction(
+            title = "Booklet / Diary",
+            subtitle = "2-up & foldable PDF",
+            icon = Icons.Rounded.AutoStories,
+            accent = Color(0xFFF97316),
+            lightContainer = Color(0xFFFFEDD5),
+            lightContent = Color(0xFF9A3412),
+            darkContent = Color(0xFFFDBA74),
+            onClick = onBookletPrintClick,
+        ),
     )
 
     Column(
@@ -250,7 +262,10 @@ fun HomeScreen(
                     ActionCard(actions[4], Modifier.weight(1f))
                     ActionCard(actions[5], Modifier.weight(1f))
                 }
-                ActionCard(actions[6], Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ActionCard(actions[6], Modifier.weight(1f))
+                    ActionCard(actions[7], Modifier.weight(1f))
+                }
             }
         }
         item {
