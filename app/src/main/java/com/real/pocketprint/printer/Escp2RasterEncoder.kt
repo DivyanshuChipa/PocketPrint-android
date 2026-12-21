@@ -52,8 +52,6 @@ object Escp2RasterEncoder {
 
     private fun prepareTemplateHeader(capturedTemplate: ByteArray, width: Int): ByteArray {
         val header = capturedTemplate.copyOfRange(0, TEMPLATE_RASTER_OFFSET)
-        if (width == TEST_BITMAP_WIDTH) return header
-
         val sig = byteArrayOf(0x1B, 0x28, 0x76, 0x04, 0x00)
         val pos = findLastSequence(header, sig)
         if (pos >= 0 && pos + 9 <= header.size) {
@@ -61,7 +59,10 @@ object Escp2RasterEncoder {
                 ((header[pos + 6].toInt() and 0xFF) shl 8) or
                 ((header[pos + 7].toInt() and 0xFF) shl 16) or
                 ((header[pos + 8].toInt() and 0xFF) shl 24)
-            val newDy = (currentDy - 198).coerceAtLeast(24)
+            // A4: shift up ~1.9 cm (390 -> 120) to reduce the measured 3.0 cm top gap to ~1.1 cm.
+            // A5/A6: keep the existing hardware-validated -198 offset.
+            val reduction = if (width == TEST_BITMAP_WIDTH) 270 else 198
+            val newDy = (currentDy - reduction).coerceAtLeast(24)
             val patched = le32(newDy)
             System.arraycopy(patched, 0, header, pos + 5, 4)
         }
