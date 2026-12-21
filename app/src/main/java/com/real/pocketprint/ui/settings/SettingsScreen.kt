@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.real.pocketprint.util.AdaptiveBannerAd
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -77,6 +78,7 @@ fun SettingsScreen(
     developerModeEnabled: Boolean = false,
     onDeveloperModeChanged: (Boolean) -> Unit = {},
     onReplayWelcomeClick: () -> Unit = {},
+    onOpenLicensesClick: () -> Unit = {},
     onBack: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -88,7 +90,6 @@ fun SettingsScreen(
     var aboutExpanded by rememberSaveable { mutableStateOf(false) }
     var showTutorialDialog by rememberSaveable { mutableStateOf(false) }
     var showFeedbackDialog by rememberSaveable { mutableStateOf(false) }
-    var showLicensesDialog by rememberSaveable { mutableStateOf(false) }
     var feedbackPrinterModel by rememberSaveable { mutableStateOf("") }
     var feedbackMessage by rememberSaveable { mutableStateOf("") }
     var isSubmittingFeedback by rememberSaveable { mutableStateOf(false) }
@@ -114,6 +115,9 @@ fun SettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
+        },
+        bottomBar = {
+            AdaptiveBannerAd(modifier = Modifier.fillMaxWidth())
         },
     ) { innerPadding ->
         LazyColumn(
@@ -288,8 +292,8 @@ fun SettingsScreen(
                     SettingsSubActionRow(
                         icon = Icons.Rounded.Description,
                         title = "Open-Source Licenses",
-                        subtitle = "Libraries & protocol credits",
-                        onClick = { showLicensesDialog = true },
+                        subtitle = "App info, print engines & library credits",
+                        onClick = onOpenLicensesClick,
                     )
                 }
             }
@@ -382,38 +386,6 @@ fun SettingsScreen(
                     onClick = { showFeedbackDialog = false },
                 ) {
                     Text("Cancel")
-                }
-            },
-        )
-    }
-
-    if (showLicensesDialog) {
-        AlertDialog(
-            onDismissRequest = { showLicensesDialog = false },
-            title = { Text("Open-Source Licenses") },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        "Pocket Print is built with native Android & open-source libraries:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text("• AndroidX & Jetpack Compose (Apache 2.0)", style = MaterialTheme.typography.bodySmall)
-                    Text("• Material Components for Android (Apache 2.0)", style = MaterialTheme.typography.bodySmall)
-                    Text("• Kotlin Coroutines (Apache 2.0)", style = MaterialTheme.typography.bodySmall)
-                    Text("• Google ML Kit Document Scanner (Google APIs Terms)", style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        "• Pure-Kotlin ESC/P2 & ITU-T T.82 (JBIG1) / XQX raster encoders implemented natively for offline USB OTG printing.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLicensesDialog = false }) {
-                    Text("Close")
                 }
             },
         )

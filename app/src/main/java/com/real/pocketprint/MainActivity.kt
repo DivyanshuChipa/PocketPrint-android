@@ -47,6 +47,7 @@ import com.real.pocketprint.ui.passport.PassportScreen
 import com.real.pocketprint.ui.print.PrintJobViewModel
 import com.real.pocketprint.ui.print.PrintPreviewScreen
 import com.real.pocketprint.ui.print.PrintQueueScreen
+import com.real.pocketprint.ui.settings.AboutLicensesScreen
 import com.real.pocketprint.ui.settings.SettingsScreen
 import com.real.pocketprint.ui.print.PrintSource
 import com.real.pocketprint.ui.print.PrintOptions
@@ -275,6 +276,14 @@ class MainActivity : ComponentActivity() {
                             onReplayWelcomeClick = {
                                 navController.navigate("welcome") { launchSingleTop = true }
                             },
+                            onOpenLicensesClick = {
+                                navController.navigate("about_licenses") { launchSingleTop = true }
+                            },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable("about_licenses") {
+                        AboutLicensesScreen(
                             onBack = { navController.popBackStack() },
                         )
                     }
