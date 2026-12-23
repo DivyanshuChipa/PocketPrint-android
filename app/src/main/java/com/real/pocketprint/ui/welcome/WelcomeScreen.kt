@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -24,18 +26,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,6 +107,7 @@ fun WelcomeScreen(
     val scope = rememberCoroutineScope()
     val isLastSlide = pagerState.currentPage == welcomeSlides.lastIndex
     val royalBlue = Color(0xFF1D4ED8)
+    var showTutorialDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -106,9 +115,18 @@ fun WelcomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(onClick = { showTutorialDialog = true }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                        contentDescription = "How to Print",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
                 TextButton(onClick = onFinish) {
                     Text("Skip", style = MaterialTheme.typography.labelLarge)
                 }
@@ -118,6 +136,8 @@ fun WelcomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // deko ider Next / Get Started ko nav bar ke upar utha diya hai 🚀✨
+                    .navigationBarsPadding()
                     .padding(horizontal = 24.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -177,6 +197,26 @@ fun WelcomeScreen(
             val slide = welcomeSlides[page]
             WelcomeSlidePage(slide = slide)
         }
+    }
+
+    if (showTutorialDialog) {
+        AlertDialog(
+            onDismissRequest = { showTutorialDialog = false },
+            title = { Text("How to Print") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("1. Connect your Epson or HP LaserJet M1005 printer via USB OTG cable (or connect both devices to the same Wi-Fi).")
+                    Text("2. Allow the Android USB permission prompt when it appears on Home.")
+                    Text("3. Pick a PDF, Photo, Camera Scan, Passport Grid, or ID Card.")
+                    Text("4. Choose Paper Size (A4 / A5 / A6), Quality (Photo Ultra for glossy), and tap Print Now.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTutorialDialog = false }) {
+                    Text("Got it")
+                }
+            },
+        )
     }
 }
 

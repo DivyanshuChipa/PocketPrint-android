@@ -55,8 +55,10 @@ import com.real.pocketprint.ui.print.resolveSelectedPages
 import com.real.pocketprint.printer.PrinterDiscoveryViewModel
 import com.real.pocketprint.printer.Escp2RasterEncoder
 import com.real.pocketprint.printer.XqxRasterEncoder
+import com.real.pocketprint.printer.PantumPlEncoder
 import com.real.pocketprint.printer.PrintQuality
 import com.real.pocketprint.printer.PaperProfiles
+import com.real.pocketprint.printer.PclXlRasterEncoder
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.ui.theme.PocketPrintTheme
 import com.real.pocketprint.ui.welcome.WelcomeScreen
@@ -405,6 +407,13 @@ class MainActivity : ComponentActivity() {
                                         ?: discoveryState.usbDevices.firstOrNull()
                                     val deviceId = usbDevice?.deviceId
                                     val isHpM1005 = usbDevice?.vendorId == "0x03F0" && usbDevice.productId == "0x3B17"
+                                    val isHpM438 = usbDevice?.vendorId == "0x03F0" && usbDevice.productId == "0x0F71"
+                                    val isPantumP2200 = usbDevice?.vendorId == "0x232B" && usbDevice.productId == "0xA42E"
+                                    val isLaser600 = isHpM1005 || isHpM438 || isPantumP2200
+                                    val pclMedia = when (options.paperSize.uppercase()) {
+                                        "A5" -> PclXlRasterEncoder.PclMediaSize.A5
+                                        else -> PclXlRasterEncoder.PclMediaSize.A4
+                                    }
                                     if (deviceId != null) {
                                         discoveryViewModel.beginUsbPrint(
                                             progressText = "Preparing ${options.copies} ${if (options.copies == 1) "copy" else "copies"}…",
@@ -435,19 +444,20 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 val copies = options.copies.coerceIn(1, 99)
                                                 val paperProfile = PaperProfiles.fromLabel(options.paperSize)
-                                                val targetWidth = if (isHpM1005) {
-                                                    XqxRasterEncoder.A4_WIDTH_PX
-                                                } else {
-                                                    paperProfile.rasterWidthPx
+                                                val targetWidth = when {
+                                                    isHpM1005 -> XqxRasterEncoder.A4_WIDTH_PX
+                                                    isHpM438 -> pclMedia.widthPx600
+                                                    isPantumP2200 -> PantumPlEncoder.A4_WIDTH_PX
+                                                    else -> paperProfile.rasterWidthPx
                                                 }
-                                                val targetHeight = if (isHpM1005) {
-                                                    XqxRasterEncoder.A4_HEIGHT_PX
-                                                } else if (options.quality == PrintQuality.DRAFT) {
-                                                    paperProfile.draftRasterHeightPx
-                                                } else {
-                                                    paperProfile.standardRasterHeightPx
+                                                val targetHeight = when {
+                                                    isHpM1005 -> XqxRasterEncoder.A4_HEIGHT_PX
+                                                    isHpM438 -> pclMedia.heightPx600
+                                                    isPantumP2200 -> PantumPlEncoder.A4_HEIGHT_PX
+                                                    options.quality == PrintQuality.DRAFT -> paperProfile.draftRasterHeightPx
+                                                    else -> paperProfile.standardRasterHeightPx
                                                 }
-                                                val template = if (isHpM1005) {
+                                                val template = if (isLaser600) {
                                                     ByteArray(0)
                                                 } else {
                                                     assets.open(Escp2RasterEncoder.TEMPLATE_ASSET).use { it.readBytes() }
@@ -462,8 +472,8 @@ class MainActivity : ComponentActivity() {
                                                                 Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
                                                                 val srcW = if (options.isLandscape) page.height else page.width
                                                                 val srcH = if (options.isLandscape) page.width else page.height
-                                                                val dpi = if (isHpM1005) 600f else 360f
-                                                                val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
+                                                                val dpi = if (isLaser600) 600f else 360f
+                                                                val isDraftHalf = !isLaser600 && options.quality == PrintQuality.DRAFT
                                                                 val fitted = fitUsbContentRect(srcW, srcH, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
                                                                 val scaleX = fitted.width() / srcW
                                                                 val scaleY = if (isDraftHalf) scaleX * 0.5f else scaleX
@@ -495,8 +505,8 @@ class MainActivity : ComponentActivity() {
                                                             try {
                                                                 val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                 val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                val dpi = if (isHpM1005) 600f else 360f
-                                                                val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
+                                                                val dpi = if (isLaser600) 600f else 360f
+                                                                val isDraftHalf = !isLaser600 && options.quality == PrintQuality.DRAFT
                                                                 val fitted = fitUsbContentRect(original.width, original.height, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
                                                                 canvas.drawBitmap(original, null, fitted, null)
                                                                 output
@@ -509,8 +519,8 @@ class MainActivity : ComponentActivity() {
                                                             try {
                                                                 val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                                                                 val canvas = Canvas(output).apply { drawColor(android.graphics.Color.WHITE) }
-                                                                val dpi = if (isHpM1005) 600f else 360f
-                                                                val isDraftHalf = !isHpM1005 && options.quality == PrintQuality.DRAFT
+                                                                val dpi = if (isLaser600) 600f else 360f
+                                                                val isDraftHalf = !isLaser600 && options.quality == PrintQuality.DRAFT
                                                                 val fitted = fitUsbContentRect(bars.width, bars.height, targetWidth, targetHeight, options, dpi = dpi, isDraftVerticalHalf = isDraftHalf)
                                                                 canvas.drawBitmap(bars, null, fitted, null)
                                                                 output
@@ -547,6 +557,56 @@ class MainActivity : ComponentActivity() {
                                                         if (developerModeEnabled) {
                                                             getExternalFilesDir(null)?.let { dir ->
                                                                 java.io.File(dir, "last_m1005.prn").writeBytes(encoded)
+                                                            }
+                                                        }
+                                                        discoveryViewModel.sendEncodedPayload(
+                                                            deviceId,
+                                                            encoded,
+                                                            "${printSource.name} · copy ${copyIndex + 1}",
+                                                        )
+                                                    } else if (isHpM438) {
+                                                        selectedPages.forEachIndexed { selectedPos, pageIndex ->
+                                                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                                            discoveryViewModel.updateUsbPrintProgress(
+                                                                "Printing page ${pageIndex + 1}/$pageCount (${selectedPos + 1}/${selectedPages.size}) · copy ${copyIndex + 1}/$copies",
+                                                            )
+                                                            val bitmap = renderPageBitmap(pageIndex)
+                                                            val encoded = try {
+                                                                withContext(Dispatchers.Default) {
+                                                                    PclXlRasterEncoder.encodeFullPage(bitmap, pclMedia, copies = 1)
+                                                                }
+                                                            } finally {
+                                                                bitmap.recycle()
+                                                            }
+                                                            if (developerModeEnabled) {
+                                                                getExternalFilesDir(null)?.let { dir ->
+                                                                    java.io.File(dir, "last_m438.prn").writeBytes(encoded)
+                                                                }
+                                                            }
+                                                            discoveryViewModel.sendEncodedPayload(
+                                                                deviceId,
+                                                                encoded,
+                                                                "${printSource.name} · page ${pageIndex + 1}",
+                                                            )
+                                                        }
+                                                    } else if (isPantumP2200) {
+                                                        val pantumDocument = PantumPlEncoder.newDocument()
+                                                        selectedPages.forEachIndexed { selectedPos, pageIndex ->
+                                                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                                            discoveryViewModel.updateUsbPrintProgress(
+                                                                "Printing page ${pageIndex + 1}/$pageCount (${selectedPos + 1}/${selectedPages.size}) · copy ${copyIndex + 1}/$copies",
+                                                            )
+                                                            val bitmap = renderPageBitmap(pageIndex)
+                                                            try {
+                                                                withContext(Dispatchers.Default) {
+                                                                    pantumDocument.addPage(bitmap)
+                                                                }
+                                                            } finally { bitmap.recycle() }
+                                                        }
+                                                        val encoded = withContext(Dispatchers.Default) { pantumDocument.finish() }
+                                                        if (developerModeEnabled) {
+                                                            getExternalFilesDir(null)?.let { dir ->
+                                                                java.io.File(dir, "last_pantum.prn").writeBytes(encoded)
                                                             }
                                                         }
                                                         discoveryViewModel.sendEncodedPayload(

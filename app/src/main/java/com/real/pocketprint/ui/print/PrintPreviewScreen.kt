@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -190,8 +191,12 @@ fun PrintPreviewScreen(
     var showUsbProgress by rememberSaveable(source.name) { mutableStateOf(false) }
     val isHpM1005 = selectedTransport == "USB OTG" &&
         usbPrintState.usbDevices.any { it.vendorId == "0x03F0" && it.productId == "0x3B17" }
-    val effectivePaperSize = if (isHpM1005) "A4" else paperSize
-    val effectiveColorMode = if (isHpM1005 || crispBw) false else colorMode
+    val isHpM438 = selectedTransport == "USB OTG" &&
+        usbPrintState.usbDevices.any { it.vendorId == "0x03F0" && it.productId == "0x0F71" }
+    val isPantumP2200 = selectedTransport == "USB OTG" &&
+        usbPrintState.usbDevices.any { it.vendorId == "0x232B" && it.productId == "0xA42E" }
+    val effectivePaperSize = if (isHpM1005 || isPantumP2200) "A4" else paperSize
+    val effectiveColorMode = if (isHpM1005 || isHpM438 || isPantumP2200 || crispBw) false else colorMode
     val previewColorFilter = when {
         crispBw -> {
             val bw = ColorMatrix().apply { setToSaturation(0f) }
@@ -222,7 +227,7 @@ fun PrintPreviewScreen(
         copies = copies,
         isColor = effectiveColorMode,
         paperSize = effectivePaperSize,
-        quality = if (isHpM1005) PrintQuality.STANDARD else quality,
+        quality = if (isHpM1005 || isHpM438 || isPantumP2200) PrintQuality.STANDARD else quality,
         isLandscape = isLandscape,
         crispBw = crispBw,
         pageRangeMode = pageRangeMode,
@@ -246,6 +251,18 @@ fun PrintPreviewScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
+                        } else if (isHpM438) {
+                            Text(
+                                "HP LaserJet MFP M437-M443 · Monochrome 600 DPI",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else if (isPantumP2200) {
+                            Text(
+                                "Pantum P2200 · Monochrome 600 DPI",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 },
@@ -258,7 +275,12 @@ fun PrintPreviewScreen(
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                tonalElevation = 3.dp,
+                color = MaterialTheme.colorScheme.surface,
+                // deko ider Print Now button ko nav bar ke upar utha diya hai 🖨️✨
+                modifier = Modifier.navigationBarsPadding(),
+            ) {
                 Button(
                     enabled = isPageRangeValid && ((selectedTransport == "Wi-Fi IPP" && selectedWifiPrinter != null) ||
                         (selectedTransport == "USB OTG" && printOptions.hasValidUsbContentArea())),
@@ -321,6 +343,10 @@ fun PrintPreviewScreen(
                 selectedTransport == "USB OTG" && !developerModeEnabled -> null
                 selectedTransport == "USB OTG" && isHpM1005 ->
                     "HP LaserJet M1005 · XQX/JBIG1 · Monochrome 600 DPI"
+                selectedTransport == "USB OTG" && isHpM438 ->
+                    "HP LaserJet MFP M437-M443 · PCL-XL · Monochrome 600 DPI"
+                selectedTransport == "USB OTG" && isPantumP2200 ->
+                    "Pantum P2200-series · PL/JBIG1 · Monochrome 600 DPI"
                 selectedTransport == "USB OTG" ->
                     "Direct USB selected · multi-band ESC/P2 with Floyd–Steinberg dithering"
                 selectedTransport == "Wi-Fi IPP" -> selectedWifiPrinter?.let { "Wi-Fi printer · ${it.serviceName}" }
@@ -438,6 +464,19 @@ fun PrintPreviewScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else if (isHpM438) {
+                Text(
+                    "HP LaserJet MFP M437-M443 · PCL-XL 600 DPI · Monochrome",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                PaperSizeControl(selected = paperSize, onSelected = { paperSize = it })
+            } else if (isPantumP2200) {
+                Text(
+                    "Pantum P2200-series · PL/JBIG1 600 DPI · Monochrome · A4",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
                 ColorModeControl(colorMode = colorMode, onColorModeChange = { colorMode = it })
                 QualityControl(selected = quality, onSelected = { quality = it })
@@ -445,7 +484,7 @@ fun PrintPreviewScreen(
             }
             XeroxCrispBwControl(enabled = crispBw, onToggle = { crispBw = !crispBw })
             OrientationControl(isLandscape = isLandscape, onSelected = { isLandscape = it })
-            if (!isHpM1005 && !PaperProfiles.fromLabel(effectivePaperSize).hardwareValidated) {
+            if (!isHpM1005 && !isHpM438 && !isPantumP2200 && !PaperProfiles.fromLabel(effectivePaperSize).hardwareValidated) {
                 Text(
                     "A6 USB alignment is an initial profile; verify with a test print.",
                     style = MaterialTheme.typography.bodySmall,

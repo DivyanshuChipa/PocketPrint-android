@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -85,10 +86,8 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val darkTheme = isSystemInDarkTheme()
     var printersExpanded by rememberSaveable { mutableStateOf(false) }
-    var guidesExpanded by rememberSaveable { mutableStateOf(false) }
     var devExpanded by rememberSaveable { mutableStateOf(false) }
     var aboutExpanded by rememberSaveable { mutableStateOf(false) }
-    var showTutorialDialog by rememberSaveable { mutableStateOf(false) }
     var showFeedbackDialog by rememberSaveable { mutableStateOf(false) }
     var feedbackPrinterModel by rememberSaveable { mutableStateOf("") }
     var feedbackMessage by rememberSaveable { mutableStateOf("") }
@@ -117,7 +116,12 @@ fun SettingsScreen(
             )
         },
         bottomBar = {
-            AdaptiveBannerAd(modifier = Modifier.fillMaxWidth())
+            // deko ider bhi banner ad ko nav bar ke upar utha diya hai 🛡️✨
+            AdaptiveBannerAd(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+            )
         },
     ) { innerPadding ->
         LazyColumn(
@@ -131,7 +135,7 @@ fun SettingsScreen(
                 ExpandableSettingsCard(
                     icon = Icons.Rounded.Print,
                     title = "Supported Printers",
-                    subtitle = "Epson, HP M1005 & Wi-Fi IPP",
+                    subtitle = "Epson, HP M1005, M438nda & Wi-Fi IPP",
                     expanded = printersExpanded,
                     onToggle = { printersExpanded = !printersExpanded },
                 ) {
@@ -157,6 +161,14 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     PrinterSupportRow(
+                        name = "HP LaserJet MFP M438nda",
+                        models = "M437–M443 · PCL-XL (IPP verified, USB beta)",
+                        badge = "PCL-XL",
+                        badgeContainer = blueBg,
+                        badgeContent = blueFg,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    PrinterSupportRow(
                         name = "Wi-Fi IPP / Mopria Printers",
                         models = "Canon, Brother, HP, Epson Wi-Fi",
                         badge = "Wi-Fi IPP",
@@ -166,29 +178,7 @@ fun SettingsScreen(
                 }
             }
 
-            item {
-                ExpandableSettingsCard(
-                    icon = Icons.Rounded.HelpOutline,
-                    title = "Guides & Tutorials",
-                    subtitle = "How to print & Siya welcome tour",
-                    expanded = guidesExpanded,
-                    onToggle = { guidesExpanded = !guidesExpanded },
-                ) {
-                    SettingsSubActionRow(
-                        icon = Icons.Rounded.HelpOutline,
-                        title = "How to Print (Tutorial)",
-                        subtitle = "4-step USB OTG & Wi-Fi setup guide",
-                        onClick = { showTutorialDialog = true },
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsSubActionRow(
-                        icon = Icons.Rounded.PlayCircleOutline,
-                        title = "Welcome Tour (Siya)",
-                        subtitle = "Replay the 5-slide onboarding tour",
-                        onClick = onReplayWelcomeClick,
-                    )
-                }
-            }
+
 
             item {
                 ExpandableSettingsCard(
@@ -239,41 +229,16 @@ fun SettingsScreen(
                 ExpandableSettingsCard(
                     icon = Icons.Rounded.Info,
                     title = "About & Licenses",
-                    subtitle = "Pocket Print · Version 1.7.0",
+                    subtitle = "App info, welcome tour & privacy",
                     expanded = aboutExpanded,
                     onToggle = { aboutExpanded = !aboutExpanded },
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            "Raster Engine",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            "ESC/P2 · XQX/JBIG1",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            "Build",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            "v1.7.0 · Native Offline",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSubActionRow(
+                        icon = Icons.Rounded.PlayCircleOutline,
+                        title = "Revisit Welcome Tour (Siya)",
+                        subtitle = "Replay the 5-slide onboarding tour",
+                        onClick = onReplayWelcomeClick,
+                    )
                     SettingsSubActionRow(
                         icon = Icons.Rounded.PrivacyTip,
                         title = "Privacy Policy",
@@ -300,25 +265,7 @@ fun SettingsScreen(
         }
     }
 
-    if (showTutorialDialog) {
-        AlertDialog(
-            onDismissRequest = { showTutorialDialog = false },
-            title = { Text("How to Print") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("1. Connect your Epson or HP LaserJet M1005 printer via USB OTG cable (or connect both devices to the same Wi-Fi).")
-                    Text("2. Allow the Android USB permission prompt when it appears on Home.")
-                    Text("3. Pick a PDF, Photo, Camera Scan, Passport Grid, or ID Card.")
-                    Text("4. Choose Paper Size (A4 / A5 / A6), Quality (Photo Ultra for glossy), and tap Print Now.")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showTutorialDialog = false }) {
-                    Text("Got it")
-                }
-            },
-        )
-    }
+
 
     if (showFeedbackDialog) {
         AlertDialog(

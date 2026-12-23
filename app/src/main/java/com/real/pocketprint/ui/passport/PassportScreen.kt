@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -238,6 +239,8 @@ fun PassportScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        // deko ider passport Save/Print buttons ko nav bar ke upar safe rakha hai 📸✨
+                        .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -450,7 +453,7 @@ private fun PassportPhotoPickerCard(
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
-            if (photoUri != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else Color(0xFFE0E1F4),
+            if (photoUri != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
         ),
         tonalElevation = 1.dp,
     ) {
@@ -464,7 +467,8 @@ private fun PassportPhotoPickerCard(
                     .width(72.dp)
                     .aspectRatio(35f / 45f)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFFF3F5FB))
+                    // deko ider dark mode mein bhi passport photo box theme ke saath match hoga 🌙✨
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable(onClick = onPickClick),
                 contentAlignment = Alignment.Center,
             ) {

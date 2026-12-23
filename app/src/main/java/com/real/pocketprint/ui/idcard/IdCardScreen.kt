@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -204,7 +205,12 @@ fun IdCardScreen(
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                tonalElevation = 3.dp,
+                color = MaterialTheme.colorScheme.surface,
+                // deko ider ID Card bottom button ko nav bar ke upar safe rakha hai 🪪✨
+                modifier = Modifier.navigationBarsPadding(),
+            ) {
                 Button(
                     enabled = !isComposing && frontUri != null && backUri != null,
                     onClick = {

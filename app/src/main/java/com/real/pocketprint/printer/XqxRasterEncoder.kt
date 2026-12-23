@@ -427,7 +427,7 @@ object XqxRasterEncoder {
         return out.toByteArray()
     }
 
-    private val QM_LSZ = intArrayOf(
+    internal val QM_LSZ = intArrayOf(
         0x5A1D, 0x2586, 0x1114, 0x080B, 0x03D8, 0x01DA, 0x00E5, 0x006F, 0x0036, 0x001A, 0x000D, 0x0006, 0x0003,
         0x0001, 0x5A7F, 0x3F25, 0x2CF2, 0x207C, 0x17B9, 0x1182, 0x0CEF, 0x09A1, 0x072F, 0x055C, 0x0406, 0x0303,
         0x0240, 0x01B1, 0x0144, 0x00F5, 0x00B7, 0x008A, 0x0068, 0x004E, 0x003B, 0x002C, 0x5AE1, 0x484C, 0x3A0D,
@@ -439,7 +439,7 @@ object XqxRasterEncoder {
         0x415E, 0x5627, 0x50E7, 0x4B85, 0x5597, 0x504F, 0x5A10, 0x5522, 0x59EB,
     )
 
-    private val QM_NLPS = intArrayOf(
+    internal val QM_NLPS = intArrayOf(
         1, 14, 16, 18, 20, 23, 25, 28, 30, 33, 35, 9, 10, 12,
         15, 36, 38, 39, 40, 42, 43, 45, 46, 48, 49, 51, 52, 54,
         56, 57, 59, 60, 62, 63, 32, 33, 37, 64, 65, 67, 68, 69,
@@ -450,7 +450,7 @@ object XqxRasterEncoder {
         103, 104, 99, 105, 106, 107, 103, 105, 108, 109, 110, 111, 110, 112, 112,
     )
 
-    private val QM_NMPS = intArrayOf(
+    internal val QM_NMPS = intArrayOf(
         1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 13,
         15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
         29, 30, 31, 32, 33, 34, 35, 9, 37, 38, 39, 40, 41, 42,
@@ -461,7 +461,7 @@ object XqxRasterEncoder {
         99, 100, 93, 102, 103, 104, 99, 106, 107, 103, 109, 107, 111, 109, 111,
     )
 
-    private val QM_SWITCH = intArrayOf(
+    internal val QM_SWITCH = intArrayOf(
         1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0,

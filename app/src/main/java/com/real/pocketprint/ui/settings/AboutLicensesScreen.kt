@@ -56,7 +56,13 @@ private val engineCredits = listOf(
     CreditEntry("ESC/P2 Raster Engine", "Epson L-Series USB OTG (360 / 720 DPI)", "Native Kotlin"),
     CreditEntry("XQX + ITU-T T.82 (JBIG1)", "HP LaserJet M1005 600 DPI monochrome", "Native Kotlin"),
     CreditEntry("HP PCL-XL (PCL6)", "PackBits RLE 600 DPI network/USB engine", "Native Kotlin"),
+    CreditEntry("Pantum PL (JBIG1)", "Pantum P2200-series 600 DPI monochrome", "Native Kotlin"),
     CreditEntry("de.gmuth:ipp-client", "Wi-Fi IPP / Mopria print job submission", "Apache 2.0"),
+)
+
+private val specialThanksCredits = listOf(
+    CreditEntry("Girls Higher Secondary School", "Printer access & protocol sample support", "Testing"),
+    CreditEntry("Keshav", "Shop printer access & live USB/passport testing", "Testing"),
 )
 
 private val libraryCredits = listOf(
@@ -206,6 +212,10 @@ fun AboutLicensesScreen(
 
             item {
                 CreditsCard(title = "Open-Source Libraries & SDKs", entries = libraryCredits)
+            }
+
+            item {
+                CreditsCard(title = "Special Thanks & Hardware Testers", entries = specialThanksCredits)
             }
         }
     }
