@@ -1,5 +1,6 @@
 package com.real.pocketprint.ui.welcome
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -51,17 +52,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.real.pocketprint.R
 import kotlinx.coroutines.launch
 
 private data class WelcomeSlide(
     val title: String,
     val description: String,
-    val drawableName: String,
+    @DrawableRes val drawableRes: Int,
     val fallbackIcon: ImageVector,
 )
 
@@ -69,31 +70,31 @@ private val welcomeSlides = listOf(
     WelcomeSlide(
         title = "Meet Siya",
         description = "Welcome to Pocket Print — your smart offline document & photo print studio.",
-        drawableName = "siya_slide_1",
+        drawableRes = R.drawable.siya_slide_1,
         fallbackIcon = Icons.Rounded.AutoAwesome,
     ),
     WelcomeSlide(
         title = "Smart Document Scan",
         description = "Crisp edge detection and clean PDF scanning with automatic shadow removal.",
-        drawableName = "siya_slide_2",
+        drawableRes = R.drawable.siya_slide_2,
         fallbackIcon = Icons.Rounded.DocumentScanner,
     ),
     WelcomeSlide(
         title = "Passport & ID Studio",
         description = "Print Aadhaar, ID cards, and passport photo grids at exact real-world sizes.",
-        drawableName = "siya_slide_3",
+        drawableRes = R.drawable.siya_slide_3,
         fallbackIcon = Icons.Rounded.Badge,
     ),
     WelcomeSlide(
         title = "USB OTG & Wi-Fi Engine",
         description = "Direct USB OTG & Wi-Fi printing for Epson & HP LaserJet M1005, plus Wi-Fi IPP printers.",
-        drawableName = "siya_slide_4",
+        drawableRes = R.drawable.siya_slide_4,
         fallbackIcon = Icons.Rounded.Print,
     ),
     WelcomeSlide(
         title = "Ready to Print?",
         description = "Plug in your printer and start printing documents or photos in seconds.",
-        drawableName = "siya_slide_5",
+        drawableRes = R.drawable.siya_slide_5,
         fallbackIcon = Icons.Rounded.RocketLaunch,
     ),
 )
@@ -222,11 +223,7 @@ fun WelcomeScreen(
 
 @Composable
 private fun WelcomeSlidePage(slide: WelcomeSlide) {
-    val context = LocalContext.current
     val darkTheme = isSystemInDarkTheme()
-    val drawableId = remember(slide.drawableName) {
-        context.resources.getIdentifier(slide.drawableName, "drawable", context.packageName)
-    }
     val glowBrush = remember(darkTheme) {
         if (darkTheme) {
             Brush.radialGradient(
@@ -262,21 +259,12 @@ private fun WelcomeSlidePage(slide: WelcomeSlide) {
                 .background(brush = glowBrush, shape = CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (drawableId != 0) {
-                Image(
-                    painter = painterResource(id = drawableId),
-                    contentDescription = slide.title,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(
-                    imageVector = slide.fallbackIcon,
-                    contentDescription = slide.title,
-                    tint = Color(0xFF1D4ED8),
-                    modifier = Modifier.size(88.dp),
-                )
-            }
+            Image(
+                painter = painterResource(id = slide.drawableRes),
+                contentDescription = slide.title,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         Spacer(Modifier.height(20.dp))

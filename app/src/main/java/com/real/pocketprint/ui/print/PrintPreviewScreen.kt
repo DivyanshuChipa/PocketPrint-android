@@ -195,8 +195,10 @@ fun PrintPreviewScreen(
         usbPrintState.usbDevices.any { it.vendorId == "0x03F0" && it.productId == "0x0F71" }
     val isPantumP2200 = selectedTransport == "USB OTG" &&
         usbPrintState.usbDevices.any { it.vendorId == "0x232B" && it.productId == "0xA42E" }
-    val effectivePaperSize = if (isHpM1005 || isPantumP2200) "A4" else paperSize
-    val effectiveColorMode = if (isHpM1005 || isHpM438 || isPantumP2200 || crispBw) false else colorMode
+    val isHp1188 = selectedTransport == "USB OTG" &&
+        usbPrintState.usbDevices.any { it.vendorId == "0x03F0" && it.productId == "0x079E" }
+    val effectivePaperSize = if (isHpM1005 || isPantumP2200 || isHp1188) "A4" else paperSize
+    val effectiveColorMode = if (isHpM1005 || isHpM438 || isPantumP2200 || isHp1188 || crispBw) false else colorMode
     val previewColorFilter = when {
         crispBw -> {
             val bw = ColorMatrix().apply { setToSaturation(0f) }
@@ -227,7 +229,7 @@ fun PrintPreviewScreen(
         copies = copies,
         isColor = effectiveColorMode,
         paperSize = effectivePaperSize,
-        quality = if (isHpM1005 || isHpM438 || isPantumP2200) PrintQuality.STANDARD else quality,
+        quality = if (isHpM1005 || isHpM438 || isPantumP2200 || isHp1188) PrintQuality.STANDARD else quality,
         isLandscape = isLandscape,
         crispBw = crispBw,
         pageRangeMode = pageRangeMode,
@@ -260,6 +262,12 @@ fun PrintPreviewScreen(
                         } else if (isPantumP2200) {
                             Text(
                                 "Pantum P2200 · Monochrome 600 DPI",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else if (isHp1188) {
+                            Text(
+                                "HP Laser MFP 1188a · Monochrome 600 DPI",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -347,6 +355,8 @@ fun PrintPreviewScreen(
                     "HP LaserJet MFP M437-M443 · PCL-XL · Monochrome 600 DPI"
                 selectedTransport == "USB OTG" && isPantumP2200 ->
                     "Pantum P2200-series · PL/JBIG1 · Monochrome 600 DPI"
+                selectedTransport == "USB OTG" && isHp1188 ->
+                    "HP Laser MFP 1188a · QPDL/LZW12 · Monochrome 600 DPI"
                 selectedTransport == "USB OTG" ->
                     "Direct USB selected · multi-band ESC/P2 with Floyd–Steinberg dithering"
                 selectedTransport == "Wi-Fi IPP" -> selectedWifiPrinter?.let { "Wi-Fi printer · ${it.serviceName}" }
@@ -477,6 +487,12 @@ fun PrintPreviewScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else if (isHp1188) {
+                Text(
+                    "HP Laser MFP 1188a · QPDL/LZW12 600 DPI · Monochrome · A4",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
                 ColorModeControl(colorMode = colorMode, onColorModeChange = { colorMode = it })
                 QualityControl(selected = quality, onSelected = { quality = it })
@@ -484,7 +500,7 @@ fun PrintPreviewScreen(
             }
             XeroxCrispBwControl(enabled = crispBw, onToggle = { crispBw = !crispBw })
             OrientationControl(isLandscape = isLandscape, onSelected = { isLandscape = it })
-            if (!isHpM1005 && !isHpM438 && !isPantumP2200 && !PaperProfiles.fromLabel(effectivePaperSize).hardwareValidated) {
+            if (!isHpM1005 && !isHpM438 && !isPantumP2200 && !isHp1188 && !PaperProfiles.fromLabel(effectivePaperSize).hardwareValidated) {
                 Text(
                     "A6 USB alignment is an initial profile; verify with a test print.",
                     style = MaterialTheme.typography.bodySmall,

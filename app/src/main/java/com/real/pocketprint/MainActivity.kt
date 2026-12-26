@@ -56,6 +56,7 @@ import com.real.pocketprint.printer.PrinterDiscoveryViewModel
 import com.real.pocketprint.printer.Escp2RasterEncoder
 import com.real.pocketprint.printer.XqxRasterEncoder
 import com.real.pocketprint.printer.PantumPlEncoder
+import com.real.pocketprint.printer.QpdlRasterEncoder
 import com.real.pocketprint.printer.PrintQuality
 import com.real.pocketprint.printer.PaperProfiles
 import com.real.pocketprint.printer.PclXlRasterEncoder
@@ -409,7 +410,8 @@ class MainActivity : ComponentActivity() {
                                     val isHpM1005 = usbDevice?.vendorId == "0x03F0" && usbDevice.productId == "0x3B17"
                                     val isHpM438 = usbDevice?.vendorId == "0x03F0" && usbDevice.productId == "0x0F71"
                                     val isPantumP2200 = usbDevice?.vendorId == "0x232B" && usbDevice.productId == "0xA42E"
-                                    val isLaser600 = isHpM1005 || isHpM438 || isPantumP2200
+                                    val isHp1188 = usbDevice?.vendorId == "0x03F0" && usbDevice.productId == "0x079E"
+                                    val isLaser600 = isHpM1005 || isHpM438 || isPantumP2200 || isHp1188
                                     val pclMedia = when (options.paperSize.uppercase()) {
                                         "A5" -> PclXlRasterEncoder.PclMediaSize.A5
                                         else -> PclXlRasterEncoder.PclMediaSize.A4
@@ -448,12 +450,14 @@ class MainActivity : ComponentActivity() {
                                                     isHpM1005 -> XqxRasterEncoder.A4_WIDTH_PX
                                                     isHpM438 -> pclMedia.widthPx600
                                                     isPantumP2200 -> PantumPlEncoder.A4_WIDTH_PX
+                                                    isHp1188 -> QpdlRasterEncoder.A4_WIDTH_PX
                                                     else -> paperProfile.rasterWidthPx
                                                 }
                                                 val targetHeight = when {
                                                     isHpM1005 -> XqxRasterEncoder.A4_HEIGHT_PX
                                                     isHpM438 -> pclMedia.heightPx600
                                                     isPantumP2200 -> PantumPlEncoder.A4_HEIGHT_PX
+                                                    isHp1188 -> QpdlRasterEncoder.A4_HEIGHT_PX
                                                     options.quality == PrintQuality.DRAFT -> paperProfile.draftRasterHeightPx
                                                     else -> paperProfile.standardRasterHeightPx
                                                 }
@@ -607,6 +611,31 @@ class MainActivity : ComponentActivity() {
                                                         if (developerModeEnabled) {
                                                             getExternalFilesDir(null)?.let { dir ->
                                                                 java.io.File(dir, "last_pantum.prn").writeBytes(encoded)
+                                                            }
+                                                        }
+                                                        discoveryViewModel.sendEncodedPayload(
+                                                            deviceId,
+                                                            encoded,
+                                                            "${printSource.name} · copy ${copyIndex + 1}",
+                                                        )
+                                                    } else if (isHp1188) {
+                                                        val qpdlDocument = QpdlRasterEncoder.newDocument(copies = 1)
+                                                        selectedPages.forEachIndexed { selectedPos, pageIndex ->
+                                                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                                            discoveryViewModel.updateUsbPrintProgress(
+                                                                "Printing page ${pageIndex + 1}/$pageCount (${selectedPos + 1}/${selectedPages.size}) · copy ${copyIndex + 1}/$copies",
+                                                            )
+                                                            val bitmap = renderPageBitmap(pageIndex)
+                                                            try {
+                                                                withContext(Dispatchers.Default) {
+                                                                    qpdlDocument.addPage(bitmap)
+                                                                }
+                                                            } finally { bitmap.recycle() }
+                                                        }
+                                                        val encoded = withContext(Dispatchers.Default) { qpdlDocument.finish() }
+                                                        if (developerModeEnabled) {
+                                                            getExternalFilesDir(null)?.let { dir ->
+                                                                java.io.File(dir, "last_hp1188.prn").writeBytes(encoded)
                                                             }
                                                         }
                                                         discoveryViewModel.sendEncodedPayload(
