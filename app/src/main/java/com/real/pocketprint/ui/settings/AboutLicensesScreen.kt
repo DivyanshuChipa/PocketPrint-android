@@ -157,7 +157,7 @@ fun AboutLicensesScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    "Version 1.7.0 · Native Offline & Wi-Fi Studio",
+                                    "Version 1.8.0 · USB Print Scan & ipp ",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

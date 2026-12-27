@@ -256,8 +256,8 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsSubActionRow(
                         icon = Icons.Rounded.Description,
-                        title = "Open-Source Licenses",
-                        subtitle = "App info, print engines & library credits",
+                        title = "App info",
+                        subtitle = "licenses, print engines & library credits",
                         onClick = onOpenLicensesClick,
                     )
                 }
