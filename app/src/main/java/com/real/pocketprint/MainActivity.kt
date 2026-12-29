@@ -57,6 +57,7 @@ import com.real.pocketprint.printer.Escp2RasterEncoder
 import com.real.pocketprint.printer.XqxRasterEncoder
 import com.real.pocketprint.printer.PantumPlEncoder
 import com.real.pocketprint.printer.QpdlRasterEncoder
+import com.real.pocketprint.printer.KyoceraKpslEncoder
 import com.real.pocketprint.printer.PrintQuality
 import com.real.pocketprint.printer.PaperProfiles
 import com.real.pocketprint.printer.PclXlRasterEncoder
@@ -411,7 +412,8 @@ class MainActivity : ComponentActivity() {
                                     val isHpM438 = usbDevice?.vendorId == "0x03F0" && usbDevice.productId == "0x0F71"
                                     val isPantumP2200 = usbDevice?.vendorId == "0x232B" && usbDevice.productId == "0xA42E"
                                     val isHp1188 = usbDevice?.vendorId == "0x03F0" && usbDevice.productId == "0x079E"
-                                    val isLaser600 = isHpM1005 || isHpM438 || isPantumP2200 || isHp1188
+                                    val isKyocera1800 = usbDevice?.vendorId == "0x0482" && usbDevice.productId == "0x0606"
+                                    val isLaser600 = isHpM1005 || isHpM438 || isPantumP2200 || isHp1188 || isKyocera1800
                                     val pclMedia = when (options.paperSize.uppercase()) {
                                         "A5" -> PclXlRasterEncoder.PclMediaSize.A5
                                         else -> PclXlRasterEncoder.PclMediaSize.A4
@@ -451,6 +453,7 @@ class MainActivity : ComponentActivity() {
                                                     isHpM438 -> pclMedia.widthPx600
                                                     isPantumP2200 -> PantumPlEncoder.A4_WIDTH_PX
                                                     isHp1188 -> QpdlRasterEncoder.A4_WIDTH_PX
+                                                    isKyocera1800 -> KyoceraKpslEncoder.PAGE_WIDTH_PX
                                                     else -> paperProfile.rasterWidthPx
                                                 }
                                                 val targetHeight = when {
@@ -458,6 +461,7 @@ class MainActivity : ComponentActivity() {
                                                     isHpM438 -> pclMedia.heightPx600
                                                     isPantumP2200 -> PantumPlEncoder.A4_HEIGHT_PX
                                                     isHp1188 -> QpdlRasterEncoder.A4_HEIGHT_PX
+                                                    isKyocera1800 -> KyoceraKpslEncoder.PAGE_HEIGHT_PX
                                                     options.quality == PrintQuality.DRAFT -> paperProfile.draftRasterHeightPx
                                                     else -> paperProfile.standardRasterHeightPx
                                                 }
@@ -636,6 +640,34 @@ class MainActivity : ComponentActivity() {
                                                         if (developerModeEnabled) {
                                                             getExternalFilesDir(null)?.let { dir ->
                                                                 java.io.File(dir, "last_hp1188.prn").writeBytes(encoded)
+                                                            }
+                                                        }
+                                                        discoveryViewModel.sendEncodedPayload(
+                                                            deviceId,
+                                                            encoded,
+                                                            "${printSource.name} · copy ${copyIndex + 1}",
+                                                        )
+                                                    } else if (isKyocera1800) {
+                                                        val kpslDocument = KyoceraKpslEncoder.newDocument(
+                                                            copies = 1,
+                                                            jobName = printSource.name,
+                                                        )
+                                                        selectedPages.forEachIndexed { selectedPos, pageIndex ->
+                                                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                                            discoveryViewModel.updateUsbPrintProgress(
+                                                                "Printing page ${pageIndex + 1}/$pageCount (${selectedPos + 1}/${selectedPages.size}) · copy ${copyIndex + 1}/$copies",
+                                                            )
+                                                            val bitmap = renderPageBitmap(pageIndex)
+                                                            try {
+                                                                withContext(Dispatchers.Default) {
+                                                                    kpslDocument.addPage(bitmap)
+                                                                }
+                                                            } finally { bitmap.recycle() }
+                                                        }
+                                                        val encoded = withContext(Dispatchers.Default) { kpslDocument.finish() }
+                                                        if (developerModeEnabled) {
+                                                            getExternalFilesDir(null)?.let { dir ->
+                                                                java.io.File(dir, "last_kyocera.prn").writeBytes(encoded)
                                                             }
                                                         }
                                                         discoveryViewModel.sendEncodedPayload(

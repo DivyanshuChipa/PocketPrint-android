@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -136,6 +138,7 @@ fun PassportCropDialog(
             topBar = {
                 TopAppBar(
                     title = { Text("Crop Passport (35 × 45 mm)", color = Color.White) },
+                    modifier = Modifier.statusBarsPadding(),
                     navigationIcon = {
                         IconButton(enabled = !isSaving, onClick = onDismiss) {
                             Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = Color.White)
@@ -145,7 +148,11 @@ fun PassportCropDialog(
                 )
             },
             bottomBar = {
-                Surface(color = Color(0xFF181B24)) {
+                Surface(
+                    color = Color(0xFF181B24),
+                    // deko ider Rotate/Reset/Done buttons ko nav bar ke upar utha diya hai ✨
+                    modifier = Modifier.navigationBarsPadding(),
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

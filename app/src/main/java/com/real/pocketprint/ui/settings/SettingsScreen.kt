@@ -2,6 +2,7 @@ package com.real.pocketprint.ui.settings
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -214,6 +215,25 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+
+            item {
+                SettingsActionCard(
+                    icon = Icons.Rounded.Print,
+                    title = "System Print Service",
+                    subtitle = "Enable PocketPrint in Android Printing settings",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_PRINT_SETTINGS))
+                        }.onFailure {
+                            Toast.makeText(
+                                context,
+                                "Open Settings -> Printing to enable PocketPrint.",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                )
             }
 
             item {

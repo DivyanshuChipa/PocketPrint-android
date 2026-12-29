@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.pdf.PdfRenderer
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Remove
@@ -55,6 +59,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.real.pocketprint.printer.WifiPrinterDetails
 import com.real.pocketprint.printer.PrinterDiscoveryUiState
@@ -170,6 +176,7 @@ fun PrintPreviewScreen(
     onCancelUsbPrint: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     var copies by rememberSaveable(source.name) { mutableIntStateOf(1) }
     var colorMode by rememberSaveable(source.name) { mutableStateOf(true) }
     var paperSize by rememberSaveable(source.name) {
@@ -197,28 +204,54 @@ fun PrintPreviewScreen(
         usbPrintState.usbDevices.any { it.vendorId == "0x232B" && it.productId == "0xA42E" }
     val isHp1188 = selectedTransport == "USB OTG" &&
         usbPrintState.usbDevices.any { it.vendorId == "0x03F0" && it.productId == "0x079E" }
-    val effectivePaperSize = if (isHpM1005 || isPantumP2200 || isHp1188) "A4" else paperSize
-    val effectiveColorMode = if (isHpM1005 || isHpM438 || isPantumP2200 || isHp1188 || crispBw) false else colorMode
+    val isKyocera1800 = selectedTransport == "USB OTG" &&
+        usbPrintState.usbDevices.any { it.vendorId == "0x0482" && it.productId == "0x0606" }
+    val effectivePaperSize = if (isHpM1005 || isPantumP2200 || isHp1188 || isKyocera1800) "A4" else paperSize
+    val effectiveColorMode = if (isHpM1005 || isHpM438 || isPantumP2200 || isHp1188 || isKyocera1800 || crispBw) false else colorMode
     val previewColorFilter = when {
         crispBw -> {
-            val bw = ColorMatrix().apply { setToSaturation(0f) }
             val c = 1.65f
             val b = -45f
-            val contrast = ColorMatrix(
+            val r = 0.299f * c
+            val g = 0.587f * c
+            val bl = 0.114f * c
+            val contrastBw = ColorMatrix(
                 floatArrayOf(
-                    c, 0f, 0f, 0f, b,
-                    0f, c, 0f, 0f, b,
-                    0f, 0f, c, 0f, b,
+                    r, g, bl, 0f, b,
+                    r, g, bl, 0f, b,
+                    r, g, bl, 0f, b,
                     0f, 0f, 0f, 1f, 0f,
                 ),
             )
-            contrast.timesAssign(bw)
-            ColorFilter.colorMatrix(contrast)
+            ColorFilter.colorMatrix(contrastBw)
         }
         !effectiveColorMode -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
         else -> null
     }
     val isPdfSource = !source.isPhoto && source.uri != null
+    val saveScope = rememberCoroutineScope()
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { destinationUri ->
+        val sourceUri = source.uri ?: return@rememberLauncherForActivityResult
+        if (destinationUri == null) return@rememberLauncherForActivityResult
+        saveScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                        context.contentResolver.openOutputStream(destinationUri)?.use { output ->
+                            input.copyTo(output)
+                        } ?: error("Output stream unavailable")
+                    } ?: error("Input stream unavailable")
+                }.isSuccess
+            }
+            Toast.makeText(
+                context,
+                if (saved) "PDF saved!" else "Could not save PDF.",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
     val resolvedPdfPages = if (isPdfSource && pdfPageCount > 0) {
         resolveSelectedPages(pageRangeMode, customPageRange, pdfPageCount)
     } else {
@@ -229,7 +262,7 @@ fun PrintPreviewScreen(
         copies = copies,
         isColor = effectiveColorMode,
         paperSize = effectivePaperSize,
-        quality = if (isHpM1005 || isHpM438 || isPantumP2200 || isHp1188) PrintQuality.STANDARD else quality,
+        quality = if (isHpM1005 || isHpM438 || isPantumP2200 || isHp1188 || isKyocera1800) PrintQuality.STANDARD else quality,
         isLandscape = isLandscape,
         crispBw = crispBw,
         pageRangeMode = pageRangeMode,
@@ -271,12 +304,34 @@ fun PrintPreviewScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
+                        } else if (isKyocera1800) {
+                            Text(
+                                "Kyocera TASKalfa 1800 · Monochrome 600 DPI",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (isPdfSource && source.uri != null) {
+                        IconButton(
+                            onClick = {
+                                val fileName = if (source.name.endsWith(".pdf", ignoreCase = true)) {
+                                    source.name
+                                } else {
+                                    "${source.name}.pdf"
+                                }
+                                savePdfLauncher.launch(fileName)
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = "Save PDF")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -357,6 +412,8 @@ fun PrintPreviewScreen(
                     "Pantum P2200-series · PL/JBIG1 · Monochrome 600 DPI"
                 selectedTransport == "USB OTG" && isHp1188 ->
                     "HP Laser MFP 1188a · QPDL/LZW12 · Monochrome 600 DPI"
+                selectedTransport == "USB OTG" && isKyocera1800 ->
+                    "Kyocera TASKalfa 1800 · KPSL/JBIG1 · Monochrome 600 DPI"
                 selectedTransport == "USB OTG" ->
                     "Direct USB selected · multi-band ESC/P2 with Floyd–Steinberg dithering"
                 selectedTransport == "Wi-Fi IPP" -> selectedWifiPrinter?.let { "Wi-Fi printer · ${it.serviceName}" }
@@ -493,6 +550,12 @@ fun PrintPreviewScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else if (isKyocera1800) {
+                Text(
+                    "Kyocera TASKalfa 1800 · KPSL/JBIG1 600 DPI · Monochrome",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
                 ColorModeControl(colorMode = colorMode, onColorModeChange = { colorMode = it })
                 QualityControl(selected = quality, onSelected = { quality = it })
@@ -500,7 +563,7 @@ fun PrintPreviewScreen(
             }
             XeroxCrispBwControl(enabled = crispBw, onToggle = { crispBw = !crispBw })
             OrientationControl(isLandscape = isLandscape, onSelected = { isLandscape = it })
-            if (!isHpM1005 && !isHpM438 && !isPantumP2200 && !isHp1188 && !PaperProfiles.fromLabel(effectivePaperSize).hardwareValidated) {
+            if (!isHpM1005 && !isHpM438 && !isPantumP2200 && !isHp1188 && !isKyocera1800 && !PaperProfiles.fromLabel(effectivePaperSize).hardwareValidated) {
                 Text(
                     "A6 USB alignment is an initial profile; verify with a test print.",
                     style = MaterialTheme.typography.bodySmall,
