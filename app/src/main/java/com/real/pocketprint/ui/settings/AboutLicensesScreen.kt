@@ -61,8 +61,10 @@ private val engineCredits = listOf(
 )
 
 private val specialThanksCredits = listOf(
-    CreditEntry("Girls Higher Secondary School", "Printer access & protocol sample support", "Testing"),
-    CreditEntry("Keshav", "Shop printer access & live USB/passport testing", "Testing"),
+    CreditEntry("Girls Higher Secondary School, Chachoda (MP)", "Printer access & protocol sample support", "Testing"),
+    CreditEntry("Jitender & Abhishek", "Computer lab printer access & testing help", "Lab Support"),
+    CreditEntry("Keshav Vishwakarma", "Shop printer access & live USB/passport testing", "Testing"),
+    CreditEntry("Closed Beta Testers", "Early testing & feedback for Play Store launch", "Beta Team"),
 )
 
 private val libraryCredits = listOf(
@@ -70,6 +72,7 @@ private val libraryCredits = listOf(
     CreditEntry("Material Components (M3)", "Adaptive light & dark theme system", "Apache 2.0"),
     CreditEntry("Kotlin Coroutines", "Multi-threaded raster & USB pipelines", "Apache 2.0"),
     CreditEntry("ML Kit Document Scanner", "On-device edge detection & shadow clean", "Google Terms"),
+    CreditEntry("ML Kit Subject Segmentation", "On-device passport background removal", "Google Terms"),
     CreditEntry("Google Mobile Ads SDK", "Adaptive banners & capped interstitials", "Google Terms"),
 )
 
@@ -157,7 +160,7 @@ fun AboutLicensesScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    "Version 1.8.0 · USB Print Scan & ipp ",
+                                    "Version 1.9.0 · USB Print, Scan & IPP Studio",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

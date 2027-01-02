@@ -69,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -138,13 +139,17 @@ fun PassportScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var rawPhotoUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var croppedPhotoUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var photoUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedStudioBg by rememberSaveable { mutableStateOf(PassportStudioBg.ORIGINAL) }
+    var cachedForeground by remember { mutableStateOf<Bitmap?>(null) }
+    var isRemovingBg by rememberSaveable { mutableStateOf(false) }
     var showCropDialog by rememberSaveable { mutableStateOf(false) }
     var selectedPaper by rememberSaveable { mutableStateOf(PassportPaper.A6) }
     var selectedGrid by rememberSaveable { mutableStateOf(PassportGridPreset.A6_2X3) }
     var captionMode by rememberSaveable { mutableStateOf(PassportCaptionMode.NONE) }
     var personName by rememberSaveable { mutableStateOf("") }
-    var dopMillis by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
+    var dopMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
     var isComposing by rememberSaveable { mutableStateOf(false) }
 
@@ -166,7 +171,10 @@ fun PassportScreen(
             sourceUri = rawPhotoUri,
             onDismiss = { showCropDialog = false },
             onCropped = { croppedUri ->
+                croppedPhotoUriString = croppedUri.toString()
                 photoUriString = croppedUri.toString()
+                selectedStudioBg = PassportStudioBg.ORIGINAL
+                cachedForeground = null
                 showCropDialog = false
             },
         )
@@ -348,6 +356,65 @@ fun PassportScreen(
                 onPickClick = { photoPicker.launch("image/*") },
                 onCropClick = { if (rawPhotoUri != null) showCropDialog = true },
             )
+
+            if (croppedPhotoUriString != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Studio Background (Remove BG)", style = MaterialTheme.typography.titleSmall)
+                        if (isRemovingBg) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PassportStudioBg.values().forEach { bg ->
+                            FilterChip(
+                                selected = selectedStudioBg == bg,
+                                enabled = !isRemovingBg,
+                                onClick = {
+                                    if (bg == PassportStudioBg.ORIGINAL) {
+                                        selectedStudioBg = bg
+                                        photoUriString = croppedPhotoUriString
+                                        return@FilterChip
+                                    }
+                                    val baseUri = Uri.parse(croppedPhotoUriString)
+                                    scope.launch {
+                                        isRemovingBg = true
+                                        runCatching {
+                                            val fg = cachedForeground ?: PassportBgRemover
+                                                .segmentForeground(context, baseUri)
+                                                .also { cachedForeground = it }
+                                            PassportBgRemover.compositeToCacheUri(context, fg, bg)
+                                        }.onSuccess { outUri ->
+                                            selectedStudioBg = bg
+                                            photoUriString = outUri.toString()
+                                        }.onFailure { error ->
+                                            Toast.makeText(
+                                                context,
+                                                "BG removal unavailable: ${error.localizedMessage ?: "try again"}",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                        isRemovingBg = false
+                                    }
+                                },
+                                label = { Text(bg.label) },
+                                leadingIcon = if (selectedStudioBg == bg) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                } else null,
+                            )
+                        }
+                    }
+                }
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Paper Size", style = MaterialTheme.typography.titleSmall)

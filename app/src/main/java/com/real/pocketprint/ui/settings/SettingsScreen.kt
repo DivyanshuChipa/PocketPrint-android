@@ -66,13 +66,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import com.real.pocketprint.util.AdaptiveBannerAd
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
+import com.real.pocketprint.util.FeedbackApi
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -136,7 +132,7 @@ fun SettingsScreen(
                 ExpandableSettingsCard(
                     icon = Icons.Rounded.Print,
                     title = "Supported Printers",
-                    subtitle = "Epson, HP M1005, M438nda & Wi-Fi IPP",
+                    subtitle = "Epson, HP M1005/M438, Pantum & Wi-Fi IPP",
                     expanded = printersExpanded,
                     onToggle = { printersExpanded = !printersExpanded },
                 ) {
@@ -163,10 +159,18 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     PrinterSupportRow(
                         name = "HP LaserJet MFP M438nda",
-                        models = "M437–M443 · PCL-XL (IPP verified, USB beta)",
-                        badge = "PCL-XL",
-                        badgeContainer = blueBg,
-                        badgeContent = blueFg,
+                        models = "M437–M443 · 600 DPI Mono (USB & IPP)",
+                        badge = "USB PCL-XL",
+                        badgeContainer = greenBg,
+                        badgeContent = greenFg,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    PrinterSupportRow(
+                        name = "Pantum P2200-series",
+                        models = "Black & White Laser · 600 DPI",
+                        badge = "USB PL",
+                        badgeContainer = greenBg,
+                        badgeContent = greenFg,
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     PrinterSupportRow(
@@ -241,7 +245,19 @@ fun SettingsScreen(
                     icon = Icons.Rounded.Feedback,
                     title = "Request Printer / Feedback",
                     subtitle = "Suggest a printer model or report an issue",
-                    onClick = { showFeedbackDialog = true },
+                    onClick = {
+                        // Auto-attach connected USB printer VID/PID & protocol so non-technical users don't have to type it.
+                        if (feedbackPrinterModel.isBlank()) {
+                            val usbInfo = FeedbackApi.readConnectedUsbPrinter(context)
+                            if (usbInfo != null) {
+                                feedbackPrinterModel = usbInfo.printerModelLabel
+                                if (feedbackMessage.isBlank()) {
+                                    feedbackMessage = "${usbInfo.diagnosticsSummary}\n"
+                                }
+                            }
+                        }
+                        showFeedbackDialog = true
+                    },
                 )
             }
 
@@ -319,9 +335,7 @@ fun SettingsScreen(
                         val modelText = feedbackPrinterModel.trim()
                         val msgText = feedbackMessage.trim()
                         scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                submitFeedbackToServer(modelText, msgText)
-                            }
+                            val ok = FeedbackApi.submit(modelText, msgText)
                             isSubmittingFeedback = false
                             if (ok) {
                                 feedbackPrinterModel = ""
@@ -513,25 +527,3 @@ private fun PrinterSupportRow(
         }
     }
 }
-
-private fun submitFeedbackToServer(printerModel: String, message: String): Boolean = runCatching {
-    val conn = (URL("https://pocketprint.intratools.in/api/feedback").openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"
-        connectTimeout = 8000
-        readTimeout = 8000
-        doOutput = true
-        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-    }
-    try {
-        val payload = JSONObject().apply {
-            put("printerModel", printerModel)
-            put("message", message)
-            put("appVersion", "1.7.0")
-            put("deviceModel", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
-        }.toString()
-        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-        conn.responseCode in 200..299
-    } finally {
-        conn.disconnect()
-    }
-}.getOrDefault(false)

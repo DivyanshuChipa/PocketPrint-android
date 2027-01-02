@@ -180,8 +180,14 @@ object QpdlRasterEncoder {
             codes[codeCount++] = prefix
         }
 
-        // Pack 12-bit codes MSB-first; pad trailing odd nibble with 0.
-        val outLen = (codeCount * 3 + 1) / 2
+        // Pad odd code count with trailing 0x000 so stream length is always a multiple of 3 bytes
+        // (matches all 8 comp=0x12 bands in hp 1188prn.prn and hp 118.prn).
+        if ((codeCount and 1) != 0) {
+            codes[codeCount++] = 0
+        }
+
+        // Pack 12-bit codes MSB-first into exact 3-byte pairs.
+        val outLen = (codeCount * 3) / 2
         val out = ByteArray(outLen)
         var outPos = 0
         var i = 0

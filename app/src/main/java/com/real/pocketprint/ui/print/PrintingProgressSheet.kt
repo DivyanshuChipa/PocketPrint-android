@@ -1,6 +1,7 @@
 package com.real.pocketprint.ui.print
 
 import android.app.Application
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -31,6 +32,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import com.real.pocketprint.util.FeedbackApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -370,8 +377,43 @@ fun PrintingProgressSheet(
             )
 
             if (!job.isRunning) {
-                Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().height(50.dp)) {
-                    Text(if (job.isComplete) "Done" else "Close")
+                val context = LocalContext.current
+                val reportScope = rememberCoroutineScope()
+                var reporting by remember { mutableStateOf(false) }
+                var reported by remember { mutableStateOf(false) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (job.errorMessage != null && !job.isComplete) {
+                        OutlinedButton(
+                            enabled = !reporting && !reported,
+                            onClick = {
+                                reporting = true
+                                val modelLabel = job.printerName ?: "Wi-Fi IPP Printer"
+                                val details = "IPP error: ${job.errorMessage}"
+                                reportScope.launch {
+                                    val ok = FeedbackApi.submit(modelLabel, details)
+                                    reporting = false
+                                    if (ok) {
+                                        reported = true
+                                        Toast.makeText(context, "Issue reported. Thanks!", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "Could not send report. Check internet.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                        ) {
+                            Text(
+                                when {
+                                    reported -> "Issue Reported ✓"
+                                    reporting -> "Sending Report…"
+                                    else -> "Report Printer Issue"
+                                },
+                            )
+                        }
+                    }
+                    Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                        Text(if (job.isComplete) "Done" else "Close")
+                    }
                 }
             } else {
                 OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().height(50.dp)) {
